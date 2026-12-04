@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VWE Board Answer Sheet - A4 Landscape (21 Lines)</title>
+<style>
+  @page {
+    size: A4 landscape; /* 297mm x 210mm */
+    margin: 0;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body {
+    background: #1a1d24;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+
+  /* Web Toolbar (Hidden automatically during print) */
+  .toolbar {
+    width: 297mm;
+    max-width: 100%;
+    background: #111318;
+    color: #fff;
+    padding: 12px 20px;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid #2d323e;
+  }
+
+  .toolbar span {
+    font-size: 13px;
+    color: #9ca3af;
+  }
+
+  .toolbar strong {
+    color: #fff;
+  }
+
+  .print-btn {
+    background: #2563eb;
+    color: #fff;
+    border: none;
+    padding: 9px 18px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+
+  .print-btn:hover {
+    background: #1d4ed8;
+  }
+
+  /* A4 Sheet Canvas:
+     Top header: 26mm
+     Writing area: 21 lines * 8mm (0.8cm) = 168mm
+     Bottom footer: 16mm
+     Total = 210mm exact */
+  .sheet {
+    width: 297mm;
+    height: 210mm;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  }
+
+  .header {
+    height: 26mm;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 32mm;
+    position: relative;
+  }
+
+  /* Vector QR Code Container (Includes 1-module quiet zone for fast scanning) */
+  .qr-wrapper {
+    width: 19.5mm;
+    height: 19.5mm;
+    padding: 0.75mm;
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qr-wrapper svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+    shape-rendering: crispEdges;
+  }
+
+  .vwe-logo {
+    font-size: 26pt;
+    font-weight: 900;
+    letter-spacing: -1.2pt;
+    color: #7a7a7a;
+    font-style: italic;
+    user-select: none;
+  }
+
+  /* 21 Ruled Spaces (21 x 8mm = 168mm) */
+  .lines-container {
+    height: 168mm;
+    border-top: 1.1pt solid #000000;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .line-row {
+    height: 8mm; /* EXACT 0.8 cm spacing */
+    border-bottom: 0.8pt solid #1a1a1a;
+    width: 100%;
+  }
+
+  .footer {
+    height: 16mm;
+    position: relative;
+  }
+
+  /* Left & Right Vertical Margin Lines */
+  .margin-left, .margin-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1.1pt;
+    background: #000000;
+    z-index: 2;
+  }
+  .margin-left { left: 28mm; }
+  .margin-right { right: 28mm; }
+
+  /* 4 Corner Optical Alignment Targets */
+  .target {
+    position: absolute;
+    width: 16mm;
+    height: 16mm;
+    z-index: 5;
+  }
+  .target.tl { top: 5mm; left: 6mm; }
+  .target.tr { top: 5mm; right: 6mm; }
+  .target.bl { bottom: 1.5mm; left: 6mm; }
+  .target.br { bottom: 1.5mm; right: 6mm; }
+
+  @media print {
+    body {
+      background: #ffffff;
+      padding: 0;
+      margin: 0;
+      display: block;
+    }
+    .toolbar {
+      display: none !important;
+    }
+    .sheet {
+      box-shadow: none;
+      margin: 0;
+      page-break-after: avoid;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <div class="toolbar">
+    <span><strong>VWE Answer Sheet (A4 Landscape)</strong> &bull; 21 Ruled Spaces @ Exact 0.8 cm &bull; Vector QR</span>
+    <button class="print-btn" onclick="window.print()">Print / Save Vector PDF</button>
+  </div>
+
+  <div class="sheet">
+    <div class="margin-left"></div>
+    <div class="margin-right"></div>
+
+    <!-- 4 Corner Optical Alignment Targets (Top-Left has filled center dot for orientation lock) -->
+    <svg class="target tl" viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="32" fill="none" stroke="#000" stroke-width="4"/>
+      <circle cx="50" cy="50" r="18" fill="none" stroke="#000" stroke-width="3.5"/>
+      <circle cx="50" cy="50" r="6" fill="#000"/>
+      <line x1="50" y1="12" x2="50" y2="88" stroke="#000" stroke-width="3.5"/>
+      <line x1="12" y1="50" x2="88" y2="50" stroke="#000" stroke-width="3.5"/>
+      <polygon points="50,2 43,12 57,12" fill="#000"/>
+      <polygon points="50,98 43,88 57,88" fill="#000"/>
+      <polygon points="2,50 12,43 12,57" fill="#000"/>
+      <polygon points="98,50 88,43 88,57" fill="#000"/>
+    </svg>
+
+    <svg class="target tr" viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="32" fill="none" stroke="#000" stroke-width="4"/>
+      <circle cx="50" cy="50" r="18" fill="none" stroke="#000" stroke-width="3.5"/>
+      <line x1="50" y1="12" x2="50" y2="88" stroke="#000" stroke-width="3.5"/>
+      <line x1="12" y1="50" x2="88" y2="50" stroke="#000" stroke-width="3.5"/>
+      <polygon points="50,2 43,12 57,12" fill="#000"/>
+      <polygon points="50,98 43,88 57,88" fill="#000"/>
+      <polygon points="2,50 12,43 12,57" fill="#000"/>
+      <polygon points="98,50 88,43 88,57" fill="#000"/>
+    </svg>
+
+    <svg class="target bl" viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="32" fill="none" stroke="#000" stroke-width="4"/>
+      <circle cx="50" cy="50" r="18" fill="none" stroke="#000" stroke-width="3.5"/>
+      <line x1="50" y1="12" x2="50" y2="88" stroke="#000" stroke-width="3.5"/>
+      <line x1="12" y1="50" x2="88" y2="50" stroke="#000" stroke-width="3.5"/>
+      <polygon points="50,2 43,12 57,12" fill="#000"/>
+      <polygon points="50,98 43,88 57,88" fill="#000"/>
+      <polygon points="2,50 12,43 12,57" fill="#000"/>
+      <polygon points="98,50 88,43 88,57" fill="#000"/>
+    </svg>
+
+    <svg class="target br" viewBox="0 0 100 100">
+      <circle cx="50" cy="50" r="32" fill="none" stroke="#000" stroke-width="4"/>
+      <circle cx="50" cy="50" r="18" fill="none" stroke="#000" stroke-width="3.5"/>
+      <line x1="50" y1="12" x2="50" y2="88" stroke="#000" stroke-width="3.5"/>
+      <line x1="12" y1="50" x2="88" y2="50" stroke="#000" stroke-width="3.5"/>
+      <polygon points="50,2 43,12 57,12" fill="#000"/>
+      <polygon points="50,98 43,88 57,88" fill="#000"/>
+      <polygon points="2,50 12,43 12,57" fill="#000"/>
+      <polygon points="98,50 88,43 88,57" fill="#000"/>
+    </svg>
+
+    <div class="header">
+      <div class="qr-wrapper" id="qr-container"></div>
+      <div class="vwe-logo">VWE</div>
+    </div>
+
+    <div class="lines-container" id="lines"></div>
+
+    <div class="footer"></div>
+  </div>
+
+  <script>
+    // 1. Render Exact 25x25 Vector QR Matrix from your uploaded QR
+    const qrRows = [
+      "1111111011001111001111111",
+      "1000001000010001001000001",
+      "1011101010011100001011101",
+      "1011101001111001001011101",
+      "1011101001010001101011101",
+      "1000001010000110001000001",
+      "1111111010101010101111111",
+      "0000000001001100000000000",
+      "1010011001000101100101011",
+      "0110101000010000000011011",
+      "1110011110101111000001111",
+      "0101010101110100010000110",
+      "0001011010111100000001001",
+      "0011000100011111100001011",
+      "1101011100000001100011111",
+      "0100000000100001111100010",
+      "0010001111101111111111101",
+      "0000000010011111000010011",
+      "1111111011111001011110111",
+      "1000001000001111000010000",
+      "1011101011101111111111011",
+      "1011101011100110000010110",
+      "1011101010011001000001000",
+      "1000001000011001010100111",
+      "1111111011101101101011011"
+    ];
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const qrSvg = document.createElementNS(svgNS, "svg");
+    qrSvg.setAttribute("viewBox", "0 0 25 25");
+
+    qrRows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] === "1") {
+          const rect = document.createElementNS(svgNS, "rect");
+          rect.setAttribute("x", x);
+          rect.setAttribute("y", y);
+          rect.setAttribute("width", 1);
+          rect.setAttribute("height", 1);
+          rect.setAttribute("fill", "#000000");
+          qrSvg.appendChild(rect);
+        }
+      }
+    });
+    document.getElementById("qr-container").appendChild(qrSvg);
+
+    // 2. Generate Exact 21 Ruled Spaces (0.8cm / 8mm each)
+    const container = document.getElementById("lines");
+    for (let i = 0; i < 21; i++) {
+      const row = document.createElement("div");
+      row.className = "line-row";
+      container.appendChild(row);
+    }
+  </script>
+</body>
+</html>

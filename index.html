@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>VWE Evaluator™ - CBSE Class 10 Board Evaluator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        vwe: {
+                            50: '#e6f7ef',
+                            100: '#c3ebd8',
+                            400: '#00cc6a',
+                            500: '#00a859',
+                            600: '#008744',
+                            700: '#006633',
+                            900: '#003319',
+                        }
+                    },
+                    animation: {
+                        'float': 'float 3.4s ease-in-out infinite',
+                        'pulse-glow': 'pulseGlow 2.2s ease-in-out infinite',
+                        'slide-up': 'slideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                    },
+                    keyframes: {
+                        float: {
+                            '0%, 100%': { transform: 'translateY(0px)' },
+                            '50%': { transform: 'translateY(-6px)' },
+                        },
+                        pulseGlow: {
+                            '0%, 100%': { boxShadow: '0 0 16px rgba(0, 204, 106, 0.25)' },
+                            '50%': { boxShadow: '0 0 32px rgba(0, 204, 106, 0.52)' },
+                        },
+                        slideUp: {
+                            '0%': { opacity: '0', transform: 'translateY(14px) scale(0.97)' },
+                            '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        if (window['pdfjs-dist/build/pdf']) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #060d09;
+            color: #f0fdf4;
+            background-image:
+                radial-gradient(circle at 12% 15%, rgba(0, 168, 89, 0.14) 0%, transparent 45%),
+                radial-gradient(circle at 88% 85%, rgba(0, 204, 106, 0.10) 0%, transparent 45%);
+        }
+        .glass-card {
+            background: rgba(11, 24, 17, 0.82);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid rgba(0, 204, 106, 0.22);
+            transition: border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        .glass-card:hover {
+            border-color: rgba(0, 204, 106, 0.45);
+        }
+        .neon-text {
+            background: linear-gradient(135deg, #4ade80 0%, #00cc6a 55%, #00a859 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #050a07; }
+        ::-webkit-scrollbar-thumb { background: #163322; border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: #00cc6a; }
+
+        /* Print Layout Matching Your A4 Landscape Sheet */
+        @media print {
+            body * { visibility: hidden; }
+            #printSheetRoot, #printSheetRoot * { visibility: visible; }
+            #printSheetRoot {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 297mm;
+                height: 210mm;
+                background: #ffffff !important;
+                color: #000000 !important;
+                margin: 0;
+                padding: 0;
+            }
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-vwe-500 selection:text-black">
+
+    <!-- ==================== 1. LOADING SCREEN ==================== -->
+    <div id="loadingOverlay" class="fixed inset-0 z-[100] bg-[#050a07] flex flex-col items-center justify-center p-6 transition-opacity duration-500">
+        <div class="w-20 h-20 rounded-2xl bg-gradient-to-br from-vwe-400 to-vwe-700 p-[2px] mb-5 animate-float animate-pulse-glow">
+            <div class="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
+                <i class="fa-solid fa-graduation-cap text-vwe-400 text-3xl"></i>
+            </div>
+        </div>
+        <h1 class="text-3xl font-black tracking-tight text-white">
+            VWE <span class="neon-text">Evaluator</span><span class="text-xs text-vwe-400 align-top ml-1">™</span>
+        </h1>
+        <p id="loadingMessage" class="text-xs text-vwe-300 font-mono mt-2">Loading VWE Board Engine...</p>
+        <div class="w-60 h-1.5 bg-slate-900 rounded-full overflow-hidden mt-4 border border-vwe-900">
+            <div id="loadingProgressBar" class="h-full bg-gradient-to-r from-vwe-500 to-emerald-400 w-1/4 transition-all duration-300"></div>
+        </div>
+    </div>
+
+    <!-- ==================== 2. REQUIRED SIGN-IN / REGISTER SCREEN (NO GUEST MODE) ==================== -->
+    <div id="authGateScreen" class="fixed inset-0 z-[90] bg-[#050a07]/95 backdrop-blur-xl hidden flex items-center justify-center p-4 overflow-y-auto">
+        <div class="glass-card animate-slide-up max-w-md w-full rounded-3xl p-6 sm:p-7 border-vwe-500/40 shadow-2xl space-y-5 my-auto">
+            <div class="text-center space-y-1.5">
+                <div class="w-14 h-14 mx-auto rounded-2xl bg-vwe-950 border border-vwe-400/40 flex items-center justify-center text-vwe-400 text-2xl animate-float">
+                    <i class="fa-solid fa-shield-halved"></i>
+                </div>
+                <h2 class="text-2xl font-black text-white">VWE Account Access</h2>
+                <p class="text-xs text-gray-400">Key-locked account required • Synced to Google Sheets</p>
+            </div>
+
+            <!-- Mode Tabs -->
+            <div class="grid grid-cols-2 gap-1.5 bg-slate-950/90 p-1 rounded-xl border border-vwe-900 text-xs font-bold">
+                <button id="tabLoginBtn" onclick="switchAuthTab('login')" class="py-2 rounded-lg bg-vwe-600 text-white transition">Sign In</button>
+                <button id="tabRegisterBtn" onclick="switchAuthTab('register')" class="py-2 rounded-lg text-gray-400 hover:text-white transition">Register w/ Key</button>
+            </div>
+
+            <form id="authForm" onsubmit="submitAuthForm(event)" class="space-y-3.5">
+                <div>
+                    <label class="block text-[11px] font-bold text-vwe-200 uppercase mb-1">Email</label>
+                    <input type="email" id="authEmailInput" required placeholder="student@school.edu" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-vwe-400">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-vwe-200 uppercase mb-1">Password</label>
+                    <input type="password" id="authPasswordInput" required placeholder="••••••••" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-vwe-400">
+                </div>
+                <div id="registerKeyField" class="hidden">
+                    <label class="block text-[11px] font-bold text-emerald-300 uppercase mb-1">Referral or Monthly Product Key</label>
+                    <input type="text" id="authKeyInput" placeholder="e.g. VWE-PERM-001 or VWE-MO-001" class="w-full bg-slate-950 border border-emerald-500/40 rounded-xl px-3.5 py-2.5 text-xs text-white font-mono uppercase focus:outline-none focus:border-emerald-400">
+                </div>
+
+                <button type="submit" id="authSubmitBtn" class="w-full bg-gradient-to-r from-vwe-500 to-vwe-600 hover:from-vwe-400 hover:to-vwe-500 text-white font-extrabold py-3 rounded-xl text-xs uppercase tracking-wider shadow-lg transition">
+                    Sign In
+                </button>
+            </form>
+
+            <div class="pt-3 border-t border-vwe-900 flex items-center justify-between text-[11px]">
+                <button onclick="toggleModal('subscriptionModal', true)" class="text-amber-300 hover:underline font-semibold">
+                    <i class="fa-solid fa-key mr-1"></i> Redeem Key / Plans
+                </button>
+                <button onclick="toggleModal('sheetsConfigModal', true)" class="text-vwe-400 hover:underline font-semibold">
+                    <i class="fa-solid fa-table mr-1"></i> Sheet URL
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== CUSTOM STYLED MODAL / TOAST POPUP (NO NATIVE alert()) ==================== -->
+    <div id="customPopupModal" class="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="glass-card animate-slide-up max-w-sm w-full rounded-2xl p-5 border-vwe-400/50 shadow-2xl space-y-4">
+            <div class="flex items-start gap-3">
+                <div id="popupIconBox" class="w-10 h-10 rounded-xl bg-vwe-950 border border-vwe-500/40 flex items-center justify-center text-vwe-400 shrink-0 text-base">
+                    <i class="fa-solid fa-circle-info"></i>
+                </div>
+                <div class="space-y-1 flex-1">
+                    <h4 id="popupTitle" class="text-sm font-extrabold text-white">Notice</h4>
+                    <p id="popupBody" class="text-xs text-gray-300 leading-relaxed"></p>
+                </div>
+            </div>
+            <div class="flex justify-end">
+                <button onclick="closeCustomPopup()" class="bg-gradient-to-r from-vwe-500 to-vwe-600 hover:from-vwe-400 hover:to-vwe-500 text-black font-extrabold px-5 py-2 rounded-xl text-xs uppercase tracking-wide transition">
+                    Got It
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TOP HEADER ==================== -->
+    <header class="sticky top-0 z-40 bg-black/85 backdrop-blur-md border-b border-vwe-500/20">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-vwe-400 to-vwe-700 p-[1.5px] flex items-center justify-center shrink-0">
+                    <div class="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
+                        <i class="fa-solid fa-graduation-cap text-vwe-400 text-lg sm:text-xl"></i>
+                    </div>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-2xl font-black tracking-tight text-white flex items-center">
+                        VWE <span class="neon-text ml-1">Evaluator</span><span class="text-[10px] text-vwe-400 align-top ml-0.5">™</span>
+                    </h1>
+                    <p class="text-[10px] sm:text-[11px] text-vwe-100/70 font-medium">
+                        19-PAPER BOOKLETS • QR CAMERA GATE • TOP-RIGHT VWE CHECK
+                    </p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <button onclick="openPaperSheetModal()" class="text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-vwe-200 border border-vwe-500/30 font-semibold flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-file-lines text-vwe-400"></i> <span class="hidden xs:inline">Answer</span> Sheet
+                </button>
+                <button onclick="toggleModal('subscriptionModal', true)" class="text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 rounded-xl bg-vwe-950 hover:bg-vwe-900 text-amber-300 border border-amber-400/30 font-bold flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-key"></i> Keys
+                </button>
+                <button onclick="toggleModal('sheetsConfigModal', true)" class="text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 rounded-xl glass-card text-vwe-100 font-semibold flex items-center gap-1.5 transition">
+                    <i class="fa-solid fa-gear text-vwe-400"></i>
+                </button>
+                <button onclick="signOutAccount()" class="text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-200 border border-rose-500/30 font-bold transition" title="Sign Out">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== MAIN WORKSPACE ==================== -->
+    <main class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-6 flex-grow w-full space-y-5">
+
+        <!-- PROFILE & METRICS BANNER -->
+        <section class="glass-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full bg-vwe-950 border border-vwe-400/40 flex items-center justify-center text-vwe-400 shrink-0">
+                    <i class="fa-solid fa-user-graduate"></i>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="profileEmailText" class="text-xs sm:text-sm font-extrabold text-white">Not Signed In</span>
+                        <span id="profilePlanBadge" class="px-2 py-0.5 rounded bg-vwe-950 text-vwe-300 border border-vwe-500/40 text-[10px] font-black uppercase">LOCKED</span>
+                    </div>
+                    <p id="profileKeyMeta" class="text-[11px] text-gray-400 font-mono">Sign in with a valid key to access evaluator</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 sm:gap-6 bg-slate-950/60 sm:bg-transparent p-2.5 sm:p-0 rounded-xl border sm:border-0 border-vwe-900/70">
+                <div class="text-center">
+                    <div id="statTotalEvaluations" class="text-base sm:text-lg font-black text-vwe-400">0</div>
+                    <div class="text-[10px] text-gray-400 uppercase tracking-wider">Sheets Graded</div>
+                </div>
+                <div class="text-center">
+                    <div id="statAverageScore" class="text-base sm:text-lg font-black text-emerald-400">0%</div>
+                    <div class="text-[10px] text-gray-400 uppercase tracking-wider">Avg Score</div>
+                </div>
+            </div>
+        </section>
+
+        <!-- TWO-COLUMN EVALUATOR GRID -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+
+            <!-- LEFT COLUMN: BOOKLETS & QR-GATED SCANNER -->
+            <div class="lg:col-span-5 space-y-5">
+
+                <!-- BOOKLET SELECTION (THE 2 PDFS IN VWE-MATERIAL/) -->
+                <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+                    <div class="flex items-center justify-between border-b border-vwe-900 pb-2.5">
+                        <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-book-open text-vwe-400"></i> Question Booklets (19 Papers)
+                        </h2>
+                        <button onclick="previewSelectedBooklet()" class="text-[11px] text-vwe-400 hover:underline font-bold">
+                            <i class="fa-solid fa-eye mr-1"></i> View Pages
+                        </button>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Subject Booklet</label>
+                        <select id="bookletPathSelect" onchange="resetBookletStrip()" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-vwe-400">
+                            <option value="VWE-MATERIAL/VWE_Class_10_CBSE_Maths_19_Sample_Papers_2026-27_BOARD_STYLE.pdf" data-subject="Mathematics Standard (Class 10 CBSE - Code 041)">
+                                Maths — 19 Sample Papers (2026–27 Board Style)
+                            </option>
+                            <option value="VWE-MATERIAL/VWE_Class_10_CBSE_Science_19_Sample_Papers_2026-27.pdf" data-subject="Science (Class 10 CBSE - Code 086)">
+                                Science — 19 Sample Papers (2026–27)
+                            </option>
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Sample Paper (1–19)</label>
+                            <select id="paperNumberSelect" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-2.5 py-2 text-xs text-vwe-300 font-mono"></select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Model (Gemini 3 / 4)</label>
+                            <select id="geminiModelSelect" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-2.5 py-2 text-xs text-vwe-300 font-mono">
+                                <option value="gemini-3.8-flash" selected>gemini-3.8-flash (Fast)</option>
+                                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                                <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Marking Mode</label>
+                            <select id="markingModeSelect" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-2.5 py-2 text-xs text-white">
+                                <option value="strict" selected>Strict Board</option>
+                                <option value="normal">Normal Step</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Max Marks (Optional)</label>
+                            <input type="number" id="customMaxMarks" placeholder="Auto" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-2.5 py-2 text-xs text-white">
+                        </div>
+                    </div>
+
+                    <div id="bookletPagesStrip" class="hidden pt-2 border-t border-vwe-900">
+                        <div class="text-[10px] text-vwe-300 font-bold uppercase mb-1.5">Pages (<span id="bookletPagesTotal">0</span>) — Tap to attach</div>
+                        <div id="bookletThumbsContainer" class="flex gap-2 overflow-x-auto pb-1"></div>
+                    </div>
+                </div>
+
+                <!-- QR-GATED SCANNER & SHEET UPLOAD -->
+                <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3.5">
+                    <div class="flex items-center justify-between border-b border-vwe-900 pb-2.5">
+                        <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
+                            <i class="fa-solid fa-qrcode text-vwe-400"></i> QR-Gated Sheet Scanner
+                        </h2>
+                        <button onclick="openQrCamera()" class="text-xs bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow transition">
+                            <i class="fa-solid fa-camera"></i> Scan Sheet
+                        </button>
+                    </div>
+
+                    <p class="text-[11px] text-gray-400 leading-relaxed">
+                        Camera scan requires the <strong class="text-vwe-300">top-left VWE QR matrix</strong> to capture, and evaluation checks for the <strong class="text-vwe-300">top-right VWE sign</strong> before grading.
+                    </p>
+
+                    <div onclick="document.getElementById('sheetFileInput').click()" class="border-2 border-dashed border-vwe-500/35 hover:border-vwe-400 bg-slate-950/50 rounded-xl p-4 text-center cursor-pointer transition space-y-1">
+                        <input type="file" id="sheetFileInput" accept="image/*,application/pdf" multiple class="hidden" onchange="handleSheetFiles(event)">
+                        <i class="fa-solid fa-cloud-arrow-up text-vwe-400 text-lg"></i>
+                        <div class="text-xs font-bold text-white">Upload Scanned Sheets / PDFs</div>
+                        <div class="text-[10px] text-gray-400">Auto-compressed for fast evaluation</div>
+                    </div>
+
+                    <div id="attachedSheetsBox" class="hidden space-y-2">
+                        <div class="flex items-center justify-between text-xs font-bold text-vwe-200">
+                            <span>Attached (<span id="attachedCount">0</span>)</span>
+                            <button onclick="clearAttachedSheets()" class="text-rose-400 hover:underline text-[11px]">Clear</button>
+                        </div>
+                        <div id="attachedGrid" class="grid grid-cols-3 gap-2 max-h-36 overflow-y-auto"></div>
+                    </div>
+
+                    <div>
+                        <label class="block text-[10px] font-bold text-vwe-200 uppercase mb-1">Question / Marking Note (Optional)</label>
+                        <textarea id="questionNotesInput" rows="2" placeholder="Optional question prompt or marking note..." class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-vwe-400"></textarea>
+                    </div>
+
+                    <button id="runEvalBtn" onclick="startEvaluation()" class="w-full bg-gradient-to-r from-vwe-500 via-vwe-600 to-vwe-700 hover:from-vwe-400 hover:to-vwe-600 text-white font-black py-3.5 rounded-xl shadow-lg text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition">
+                        <i class="fa-solid fa-bolt text-amber-300"></i> Verify Top-Right VWE & Evaluate
+                    </button>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN: EVALUATION REPORT -->
+            <div class="lg:col-span-7">
+                <div class="glass-card rounded-2xl p-4 sm:p-6 min-h-[540px] flex flex-col justify-between">
+
+                    <div id="reportEmptyState" class="my-auto py-16 text-center space-y-3">
+                        <div class="w-16 h-16 mx-auto rounded-2xl bg-vwe-950 border border-vwe-500/30 flex items-center justify-center text-vwe-400 text-2xl animate-float">
+                            <i class="fa-solid fa-clipboard-check"></i>
+                        </div>
+                        <h3 class="text-base sm:text-lg font-extrabold text-white">Awaiting Verified Board Sheet</h3>
+                        <p class="text-xs text-gray-400 max-w-md mx-auto leading-relaxed">
+                            Scan your sheet using the QR-gated camera or upload an image/PDF with the top-right <strong>VWE</strong> mark to generate step-wise CBSE scoring.
+                        </p>
+                    </div>
+
+                    <div id="reportLoadingState" class="hidden my-auto py-20 text-center space-y-3">
+                        <div class="w-12 h-12 mx-auto rounded-full border-4 border-vwe-900 border-t-vwe-400 animate-spin"></div>
+                        <div class="text-sm font-bold text-white">Verifying Top-Right VWE Mark & Grading...</div>
+                        <div id="evalElapsedText" class="text-xs text-vwe-300 font-mono">0.0s</div>
+                    </div>
+
+                    <div id="reportResultState" class="hidden space-y-5 animate-slide-up">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-vwe-900 pb-3">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <span id="resSubjectBadge" class="px-2.5 py-0.5 rounded bg-vwe-950 border border-vwe-500/40 text-vwe-300 text-[11px] font-bold">Subject</span>
+                                    <span id="resTimeBadge" class="px-2 py-0.5 rounded bg-slate-900 text-emerald-400 text-[10px] font-mono">0.0s</span>
+                                </div>
+                                <h3 class="text-base sm:text-lg font-extrabold text-white mt-1">CBSE Board Evaluation Report</h3>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button onclick="exportReportPdf()" class="text-xs bg-slate-900 hover:bg-slate-800 border border-vwe-500/30 text-vwe-200 px-3 py-1.5 rounded-lg font-semibold">
+                                    <i class="fa-solid fa-file-pdf text-rose-400 mr-1"></i> PDF
+                                </button>
+                                <button onclick="copyReportText()" class="text-xs bg-slate-900 hover:bg-slate-800 border border-vwe-500/30 text-vwe-200 px-3 py-1.5 rounded-lg font-semibold">
+                                    <i class="fa-solid fa-copy text-vwe-400 mr-1"></i> Copy
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="reportPrintableArea" class="space-y-4">
+                            <div class="p-4 rounded-2xl bg-gradient-to-r from-vwe-950 via-slate-950 to-vwe-950 border border-vwe-500/40 flex items-center justify-between">
+                                <div>
+                                    <div class="text-[10px] text-vwe-300 font-bold uppercase">Marks Awarded</div>
+                                    <div class="flex items-baseline gap-1.5 mt-0.5">
+                                        <span id="resMarksAwarded" class="text-3xl font-black text-white">0</span>
+                                        <span class="text-base text-vwe-400 font-bold">/ <span id="resMaxMarks">0</span></span>
+                                    </div>
+                                    <div id="resGradeText" class="text-xs text-emerald-400 font-semibold mt-0.5">Grade: -</div>
+                                </div>
+                                <div id="resPercentCircle" class="w-14 h-14 rounded-full bg-vwe-900/90 border-2 border-vwe-400 flex items-center justify-center text-sm font-black text-vwe-300">
+                                    0%
+                                </div>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <h4 class="text-xs font-bold text-vwe-400 uppercase tracking-wider">Transcribed Answer</h4>
+                                <div id="resTranscription" class="p-3 rounded-xl bg-slate-950/80 border border-vwe-900 text-xs text-gray-300 font-mono whitespace-pre-wrap max-h-32 overflow-y-auto">-</div>
+                            </div>
+
+                            <div class="space-y-1.5">
+                                <h4 class="text-xs font-bold text-vwe-400 uppercase tracking-wider">Step Breakdown</h4>
+                                <div id="resStepsList" class="space-y-2"></div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/20 space-y-1">
+                                    <h5 class="text-xs font-bold text-emerald-400 uppercase">Strengths</h5>
+                                    <ul id="resStrengthsList" class="text-xs text-gray-300 space-y-1 list-disc list-inside"></ul>
+                                </div>
+                                <div class="p-3 rounded-xl bg-rose-950/30 border border-rose-500/20 space-y-1">
+                                    <h5 class="text-xs font-bold text-rose-400 uppercase">Missing / Errors</h5>
+                                    <ul id="resDeductionsList" class="text-xs text-gray-300 space-y-1 list-disc list-inside"></ul>
+                                </div>
+                            </div>
+
+                            <div class="space-y-1">
+                                <h4 class="text-xs font-bold text-vwe-400 uppercase tracking-wider">Model Answer</h4>
+                                <div id="resModelAnswer" class="p-3 rounded-xl bg-vwe-950/40 border border-vwe-500/30 text-xs text-vwe-100 whitespace-pre-wrap">-</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- ==================== QR-GATED CAMERA MODAL (NO AUTO-ALIGN MARKERS) ==================== -->
+    <div id="qrCameraModal" class="fixed inset-0 z-[80] bg-black/95 hidden flex items-center justify-center p-4">
+        <div class="glass-card animate-slide-up max-w-md w-full rounded-2xl p-4 space-y-3 border-vwe-500/40">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-vwe-400 uppercase flex items-center gap-2">
+                    <i class="fa-solid fa-qrcode"></i> Top-Left QR Scanner Gate
+                </span>
+                <button onclick="closeQrCamera()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+
+            <div class="relative rounded-xl overflow-hidden bg-black aspect-[4/3] border border-vwe-500/30">
+                <video id="qrVideoEl" autoplay playsinline class="w-full h-full object-cover"></video>
+                <div class="absolute top-3 left-3 w-20 h-20 border-2 border-vwe-400 rounded-lg bg-vwe-500/10 pointer-events-none flex items-end justify-center pb-1">
+                    <span class="text-[9px] font-mono font-bold text-emerald-300 bg-black/80 px-1.5 rounded">QR ZONE</span>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+                <span id="qrScanHint" class="text-[11px] text-gray-300">Point top-left QR into frame</span>
+                <button onclick="attemptQrGatedCapture()" class="bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs uppercase">
+                    Verify QR & Snap
+                </button>
+            </div>
+            <canvas id="qrWorkCanvas" class="hidden"></canvas>
+        </div>
+    </div>
+
+    <!-- ==================== PAPER.HTML PRINTABLE SHEET MODAL ==================== -->
+    <div id="paperSheetModal" class="fixed inset-0 z-[80] bg-black/90 backdrop-blur-sm hidden flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div class="glass-card animate-slide-up max-w-5xl w-full rounded-2xl p-4 sm:p-6 space-y-4 border-vwe-500/40 my-auto">
+            <div class="flex items-center justify-between border-b border-vwe-900 pb-3">
+                <h3 class="text-sm sm:text-base font-extrabold text-white">VWE A4 Landscape Board Sheet (21 Lines • Top-Right VWE)</h3>
+                <button onclick="toggleModal('paperSheetModal', false)" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
+            </div>
+
+            <div class="overflow-x-auto bg-slate-900 p-3 rounded-xl border border-vwe-900">
+                <div id="printSheetRoot" style="width:297mm;height:210mm;background:#fff;color:#000;position:relative;overflow:hidden;font-family:'Segoe UI',Arial,sans-serif;box-sizing:border-box;">
+                    <div style="position:absolute;top:0;bottom:0;left:28mm;width:1.1pt;background:#000;z-index:2;"></div>
+                    <div style="position:absolute;top:0;bottom:0;right:28mm;width:1.1pt;background:#000;z-index:2;"></div>
+
+                    <!-- Header with Top-Left Custom QR & Top-Right VWE Sign -->
+                    <div style="height:26mm;display:flex;align-items:center;justify-content:space-between;padding:0 32mm;position:relative;box-sizing:border-box;">
+                        <div id="modalQrBox" style="width:19.5mm;height:19.5mm;padding:0.75mm;background:#fff;display:flex;align-items:center;justify-content:center;"></div>
+                        <div style="font-size:26pt;font-weight:900;letter-spacing:-1.2pt;color:#7a7a7a;font-style:italic;user-select:none;">VWE</div>
+                    </div>
+
+                    <!-- 21 Ruled Lines (8mm each = 168mm) -->
+                    <div id="modalRuledLines" style="height:168mm;border-top:1.1pt solid #000;display:flex;flex-direction:column;box-sizing:border-box;"></div>
+                    <div style="height:16mm;box-sizing:border-box;"></div>
+                </div>
+            </div>
+
+            <div class="flex justify-end">
+                <button onclick="window.print()" class="bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-5 py-2.5 rounded-xl text-xs uppercase flex items-center gap-2">
+                    <i class="fa-solid fa-print"></i> Print Sheet
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== REFERRAL CODES, MONTHLY KEY & DUMMY PAYMENT MODAL ==================== -->
+    <div id="subscriptionModal" class="fixed inset-0 z-[110] bg-black/85 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="glass-card animate-slide-up max-w-md w-full rounded-2xl p-5 sm:p-6 space-y-4 border-vwe-500/40">
+            <div class="flex items-center justify-between border-b border-vwe-900 pb-3">
+                <h3 class="text-sm sm:text-base font-extrabold text-white"><i class="fa-solid fa-key text-amber-400 mr-1.5"></i> Keys & Subscription</h3>
+                <button onclick="toggleModal('subscriptionModal', false)" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+
+            <div class="space-y-2">
+                <label class="block text-[11px] font-bold text-vwe-200 uppercase">Redeem Key on Signed-In Account</label>
+                <div class="flex gap-2">
+                    <input type="text" id="redeemKeyField" placeholder="Enter referral or monthly key" class="flex-1 bg-slate-950 border border-vwe-500/30 rounded-xl px-3 py-2 text-xs text-white font-mono uppercase">
+                    <button onclick="redeemKeyForCurrentUser()" class="bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs">Apply</button>
+                </div>
+            </div>
+
+            <!-- Dummy Monthly Payment Option (UPI setup pending) -->
+            <div class="p-3.5 rounded-xl bg-slate-950/90 border border-vwe-500/30 flex items-center justify-between gap-3">
+                <div>
+                    <div class="text-xs sm:text-sm font-bold text-white">Monthly Pass (30 Days)</div>
+                    <div class="text-[10px] text-amber-300">Dummy screen — UPI account not set up yet</div>
+                </div>
+                <button onclick="openDummyPayModal()" class="bg-emerald-500 hover:bg-emerald-400 text-black font-extrabold px-3.5 py-2 rounded-xl text-xs shrink-0">
+                    Buy Monthly
+                </button>
+            </div>
+
+            <!-- Admin Add Referral / Permanent Key -->
+            <details class="border-t border-vwe-900 pt-3">
+                <summary class="text-xs font-bold text-gray-400 cursor-pointer hover:text-vwe-300">Admin: Add Permanent Referral Key</summary>
+                <div class="mt-2.5 space-y-2 bg-slate-950 p-3 rounded-xl border border-vwe-900">
+                    <input type="password" id="adminMasterKeyInput" placeholder="Master Key" class="w-full bg-black border border-vwe-800 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                    <div class="flex gap-2">
+                        <input type="text" id="newReferralCodeInput" placeholder="Code e.g. FREE-VIP-1" class="flex-1 bg-black border border-vwe-800 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono uppercase">
+                        <select id="newReferralTypeSelect" class="bg-black border border-vwe-800 rounded-lg px-2 py-1.5 text-xs text-vwe-300">
+                            <option value="PERMANENT">Permanent</option>
+                            <option value="MONTHLY">Monthly (30d)</option>
+                        </select>
+                        <button onclick="addReferralKeyToSheet()" class="bg-vwe-600 hover:bg-vwe-500 text-white font-bold px-3 py-1.5 rounded-lg text-xs">Add</button>
+                    </div>
+                </div>
+            </details>
+        </div>
+    </div>
+
+    <!-- ==================== DUMMY PAYMENT MODAL ==================== -->
+    <div id="dummyPayModal" class="fixed inset-0 z-[115] bg-black/90 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="glass-card animate-slide-up max-w-sm w-full rounded-2xl p-5 border-amber-400/40 space-y-3.5">
+            <div class="flex items-center justify-between border-b border-vwe-900 pb-2">
+                <span class="text-xs font-black text-amber-300 uppercase">Dummy Checkout Screen</span>
+                <button onclick="toggleModal('dummyPayModal', false)" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <p class="text-xs text-gray-300 leading-relaxed">
+                This is a dummy payment screen because no UPI payment account is set up yet. Use a key added via Google Sheets / Admin to unlock accounts.
+            </p>
+            <button onclick="toggleModal('dummyPayModal', false)" class="w-full bg-vwe-600 hover:bg-vwe-500 text-white font-bold py-2 rounded-xl text-xs">
+                Close Preview
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== SINGLE GOOGLE SHEETS BACKEND URL MODAL ==================== -->
+    <div id="sheetsConfigModal" class="fixed inset-0 z-[115] bg-black/85 backdrop-blur-sm hidden flex items-center justify-center p-4">
+        <div class="glass-card animate-slide-up max-w-md w-full rounded-2xl p-5 sm:p-6 space-y-4 border-vwe-500/40">
+            <div class="flex items-center justify-between border-b border-vwe-900 pb-3">
+                <h3 class="text-sm sm:text-base font-extrabold text-white">Google Sheets Backend Endpoint</h3>
+                <button onclick="toggleModal('sheetsConfigModal', false)" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-vwe-200 uppercase mb-1">Apps Script Web App URL (Single Sheet)</label>
+                    <input type="url" id="sheetsWebAppUrlInput" placeholder="https://script.google.com/macros/s/.../exec" class="w-full bg-slate-950 border border-vwe-500/30 rounded-xl px-3 py-2.5 text-xs text-white font-mono">
+                </div>
+                <button onclick="saveSheetsUrl()" class="w-full bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold py-2.5 rounded-xl text-xs uppercase">
+                    Save Sheet URL
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
