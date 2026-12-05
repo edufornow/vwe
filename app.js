@@ -1,184 +1,18 @@
-const QR_UNLOCK_STORAGE_KEY = "vwe_qr_scan_unlocked";
-let qrUnlocked = localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
-
-function isQrScanUnlocked() {
-  return qrUnlocked || localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
-}
-
-function setQrScanUnlocked(unlocked) {
-  qrUnlocked = Boolean(unlocked);
-  if (qrUnlocked) {
-    localStorage.setItem(QR_UNLOCK_STORAGE_KEY, "true");
-  } else {
-    localStorage.removeItem(QR_UNLOCK_STORAGE_KEY);
-  }
-  const hint = document.getElementById("qrScanHint");
-  if (hint) {
-    hint.textContent = qrUnlocked
-      ? "QR verified — scan access unlocked"
-      : "Scan the VWE QR code to unlock scanning";
-  }
-}
-
-function rotateCanvas90(srcCanvas, times = 1) {
-  const steps = ((times % 4) + 4) % 4;
-  let curr = srcCanvas;
-  for (let s = 0; s < steps; s++) {
-    const out = document.createElement("canvas");
-    out.width = curr.height;
-    out.height = curr.width;
-    const ctx = out.getContext("2d");
-    ctx.translate(out.width / 2, out.height / 2);
-    ctx.rotate(Math.PI / 2);
-    ctx.drawImage(curr, -curr.width / 2, -curr.height / 2);
-    curr = out;
-  }
-  return curr;
-}
-
-function scoreQrInCanvas(orientedCanvas) {
-  const work = document.createElement("canvas");
-  work.width = 400;
-  work.height = 283;
-  const ctx = work.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(orientedCanvas, 0, 0, work.width, work.height);
-
-  const img = ctx.getImageData(0, 0, work.width, work.height).data;
-  const cw = work.width;
-  const ch = work.height;
-
-  let sumLum = 0;
-  let samples = 0;
-  for (let i = 0; i < img.length; i += 16) {
-    sumLum += 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2];
-    samples++;
-  }
-  const avgLum = sumLum / Math.max(1, samples);
-  const darkThresh = Math.min(215, Math.max(95, avgLum * 0.8));
-
-  const isDarkAt = (x, y) => {
-    const px = Math.max(0, Math.min(cw - 1, Math.floor(x)));
-    const py = Math.max(0, Math.min(ch - 1, Math.floor(y)));
-    const idx = (py * cw + px) * 4;
-    const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
-    return lum < darkThresh;
-  };
-
-  let bestScore = 0;
-  const qrBoxW = cw * 0.16;
-  const qrBoxH = ch * 0.18;
-
-  for (let oy = 0.01; oy <= 0.12; oy += 0.025) {
-    for (let ox = 0.03; ox <= 0.30; ox += 0.035) {
-      const x0 = cw * ox;
-      const y0 = ch * oy;
-      const cellW = qrBoxW / 25;
-      const cellH = qrBoxH / 25;
-
-      let darkCount = 0;
-      let matrixMatch = 0;
-      let finderMatch = 0;
-      let finderTotal = 0;
-
-      for (let gy = 0; gy < 25; gy++) {
-        for (let gx = 0; gx < 25; gx++) {
-          const bit = isDarkAt(x0 + (gx + 0.5) * cellW, y0 + (gy + 0.5) * cellH) ? "1" : "0";
-          if (bit === "1") darkCount++;
-          if (bit === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
-          if (gx < 7 && gy < 7) {
-            if (bit === VWE_QR_MATRIX[gy][gx]) finderMatch++;
-            finderTotal++;
-          }
-        }
-      }
-
-      const density = darkCount / 625;
-      if (density > 0.2 && density < 0.8) {
-        const acc = matrixMatch / 625;
-        const finderAcc = finderMatch / Math.max(1, finderTotal);
-        const combined = acc * 0.65 + finderAcc * 0.35;
-        if (combined > bestScore) bestScore = combined;
-      }
-    }
-  }
-
-  return bestScore;
-}
-
-function inspectSheetFeatures(sourceEl) {
-  const w = sourceEl.width || sourceEl.videoWidth;
-  const h = sourceEl.height || sourceEl.videoHeight;
-  if (!w || !h) {
-    return { valid: false, orientedCanvas: null, reason: GENUINE_SHEET_MSG };
-  }
-
-  const baseCanvas = document.createElement("canvas");
-  baseCanvas.width = w;
-  baseCanvas.height = h;
-  baseCanvas.getContext("2d").drawImage(sourceEl, 0, 0, w, h);
-
-  let best = { score: 0, canvas: baseCanvas };
-  for (let rot = 0; rot < 4; rot++) {
-    const candidate = rot === 0 ? baseCanvas : rotateCanvas90(baseCanvas, rot);
-    const s = scoreQrInCanvas(candidate);
-    if (s > best.score) {
-      best = { score: s, canvas: candidate };
-    }
-  }
-
-  const qrMatched = best.score >= 0.45;
-  if (qrMatched) {
-    setQrScanUnlocked(true);
-  }
-
-  const valid = qrMatched || isQrScanUnlocked();
-  return {
-    valid,
-    qrMatched,
-    score: best.score,
-    orientedCanvas: best.canvas,
-    reason: valid ? "QR verified — scan unlocked." : GENUINE_SHEET_MSG
-  };
-}
-
-function attemptQrGatedCapture() {
-  const video = document.getElementById("qrVideoEl");
-  const check = inspectSheetFeatures(video);
-
-  if (!check.valid) {
-    closeQrCamera();
-    return showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
-  }
-
-  const snapCanvas = check.orientedCanvas || document.createElement("canvas");
-  if (!check.orientedCanvas && video.videoWidth && video.videoHeight) {
-    snapCanvas.width = video.videoWidth;
-    snapCanvas.height = video.videoHeight;
-    snapCanvas.getContext("2d").drawImage(video, 0, 0);
-  }
-
-  const dataUrl = compressCanvasToJpeg(snapCanvas);
-  attachedSheets.push({
-    name: `QR_Verified_Sheet_${attachedSheets.length + 1}.jpg`,
-    base64: dataUrl.split(",")[1],
-    mimeType: "image/jpeg",
-    preview: dataUrl,
-    qrVerified: true
-  });
-  renderAttachedSheets();
-  closeQrCamera();
-}
 // Default Apps Script Web App URL (can also be set in the Sheet URL modal)
 const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycbx6GQvE8fnN9Ck4SS2LZki-fGHsVFfUH52W_Q8j1kZHw8k4frv5iMSp69nIwI_KrjYk4A/exec";
+const QR_UNLOCK_STORAGE_KEY = "vwe_qr_scan_unlocked_v1";
+const GENUINE_SHEET_MSG = "Buy genuine board answer sheet";
 
 let sheetsEndpointUrl = localStorage.getItem("vwe_sheets_endpoint") || DEFAULT_SHEETS_URL;
 let runtimeGeminiKey = "";
 let activeSession = JSON.parse(localStorage.getItem("vwe_session_user") || "null");
 let attachedSheets = [];
 let qrStream = null;
+let qrScanRafId = null;
 let authMode = "login";
+let isQrScanUnlocked = localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
 
-// Exact 25x25 QR matrix from your paper.html
+// Exact 25x25 QR matrix from paper.html
 const VWE_QR_MATRIX = [
   "1111111011001111001111111",
   "1000001000010001001000001",
@@ -207,21 +41,62 @@ const VWE_QR_MATRIX = [
   "1111111011101101101011011"
 ];
 
-const GENUINE_SHEET_MSG = "Buy genuine board answer sheet";
+// Precompute 7x7 finder pattern coordinates (top-left, top-right, bottom-left of 25x25 grid)
+const FINDER_CELLS = (() => {
+  const cells = [];
+  const origins = [
+    [0, 0],
+    [18, 0],
+    [0, 18]
+  ];
+  for (const [ox, oy] of origins) {
+    for (let dy = 0; dy < 7; dy++) {
+      for (let dx = 0; dx < 7; dx++) {
+        cells.push({ x: ox + dx, y: oy + dy, bit: VWE_QR_MATRIX[oy + dy][ox + dx] });
+      }
+    }
+  }
+  return cells;
+})();
 
 window.addEventListener("DOMContentLoaded", () => {
   const paperSel = document.getElementById("paperNumberSelect");
-  for (let i = 1; i <= 19; i++) {
-    const opt = document.createElement("option");
-    opt.value = `Sample Paper ${i}`;
-    opt.textContent = `Paper ${String(i).padStart(2, "0")}`;
-    paperSel.appendChild(opt);
+  if (paperSel) {
+    for (let i = 1; i <= 19; i++) {
+      const opt = document.createElement("option");
+      opt.value = `Sample Paper ${i}`;
+      opt.textContent = `Paper ${String(i).padStart(2, "0")}`;
+      paperSel.appendChild(opt);
+    }
   }
 
-  document.getElementById("sheetsWebAppUrlInput").value = sheetsEndpointUrl;
+  const sheetsInput = document.getElementById("sheetsWebAppUrlInput");
+  if (sheetsInput) sheetsInput.value = sheetsEndpointUrl;
+
+  syncQrUnlockUi();
   renderPaperModalAssets();
   runBootLoading();
 });
+
+// ==================== QR UNLOCK STATE ====================
+function unlockScanAccess() {
+  isQrScanUnlocked = true;
+  localStorage.setItem(QR_UNLOCK_STORAGE_KEY, "true");
+  syncQrUnlockUi();
+}
+
+function syncQrUnlockUi() {
+  const hint = document.getElementById("qrScanHint");
+  if (hint) {
+    if (isQrScanUnlocked) {
+      hint.textContent = "QR verified — scan access unlocked";
+      hint.className = "text-[11px] font-bold text-emerald-400";
+    } else {
+      hint.textContent = "Point QR into frame to unlock scanning";
+      hint.className = "text-[11px] text-gray-300";
+    }
+  }
+}
 
 // ==================== CUSTOM POPUPS (NO alert()) ====================
 function showCustomPopup(title, message, isError = false) {
@@ -498,152 +373,161 @@ async function previewSelectedBooklet() {
   }
 }
 
-// ==================== MAXIMUM-FEATURE SHEET & QR VERIFIER ====================
-/**
- * Samples a 25x25 grid from the top-left QR zone and compares against VWE_QR_MATRIX
- * + checks overall sheet features (corners, vertical margins, horizontal ruled lines, top-right VWE mark).
- */
-function inspectSheetFeatures(sourceEl) {
-  const w = sourceEl.width || sourceEl.videoWidth;
-  const h = sourceEl.height || sourceEl.videoHeight;
-  if (!w || !h) {
-    return { valid: false, score: 0, maxScore: 5, reason: GENUINE_SHEET_MSG };
-  }
+// ==================== MULTI-SCALE QR SCANNER (UNLOCKS ON FIRST RECOGNITION) ====================
+function detectVweQrInCanvas(srcCanvas) {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  if (!w || !h) return { found: false, score: 0 };
 
+  // Normalize into a fast working canvas keeping aspect ratio
+  const maxSide = 480;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
   const work = document.createElement("canvas");
-  work.width = 400;
-  work.height = 283; // ~A4 landscape aspect ratio
+  work.width = Math.max(64, Math.round(w * scale));
+  work.height = Math.max(64, Math.round(h * scale));
   const ctx = work.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(sourceEl, 0, 0, work.width, work.height);
+  ctx.drawImage(srcCanvas, 0, 0, work.width, work.height);
 
   const img = ctx.getImageData(0, 0, work.width, work.height).data;
   const cw = work.width;
   const ch = work.height;
 
-  const isDarkAt = (x, y, threshold = 135) => {
-    const px = Math.max(0, Math.min(cw - 1, Math.floor(x)));
-    const py = Math.max(0, Math.min(ch - 1, Math.floor(y)));
-    const idx = (py * cw + px) * 4;
-    const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
-    return lum < threshold;
+  // Build fast grayscale luminance array
+  const lum = new Float32Array(cw * ch);
+  let sum = 0;
+  for (let i = 0, p = 0; i < img.length; i += 4, p++) {
+    const v = 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2];
+    lum[p] = v;
+    sum += v;
+  }
+  const avgLum = sum / Math.max(1, lum.length);
+  const threshold = Math.min(215, Math.max(85, avgLum * 0.82));
+
+  const bitAt = (x, y) => {
+    const px = Math.max(0, Math.min(cw - 1, Math.round(x)));
+    const py = Math.max(0, Math.min(ch - 1, Math.round(y)));
+    return lum[py * cw + px] < threshold ? "1" : "0";
   };
 
-  let score = 0;
-  const maxScore = 5;
+  let bestScore = 0;
+  const minDim = Math.min(cw, ch);
+  const sizes = [minDim * 0.14, minDim * 0.22, minDim * 0.34, minDim * 0.50];
 
-  // 1. Top-left QR code 25x25 matrix & finder verification
-  const qrX0 = cw * 0.105;
-  const qrY0 = ch * 0.025;
-  const qrSize = Math.min(cw * 0.085, ch * 0.11);
-  const cellW = qrSize / 25;
-  const cellH = qrSize / 25;
+  for (const boxSize of sizes) {
+    const stepX = Math.max(8, boxSize * 0.22);
+    const stepY = Math.max(8, boxSize * 0.22);
 
-  let qrDark = 0;
-  let finderMatch = 0;
-  let finderTotal = 0;
-  let matrixMatch = 0;
-  let matrixTotal = 0;
+    for (let y0 = 0; y0 <= ch - boxSize * 0.7; y0 += stepY) {
+      for (let x0 = 0; x0 <= cw - boxSize * 0.7; x0 += stepX) {
+        const cellW = boxSize / 25;
+        const cellH = boxSize / 25;
 
-  for (let gy = 0; gy < 25; gy++) {
-    for (let gx = 0; gx < 25; gx++) {
-      const bit = isDarkAt(qrX0 + (gx + 0.5) * cellW, qrY0 + (gy + 0.5) * cellH, 135) ? "1" : "0";
-      if (bit === "1") qrDark++;
-      if (bit === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
-      matrixTotal++;
+        let darkCount = 0;
+        let matrixMatch = 0;
 
-      if (gx < 7 && gy < 7) {
-        if (bit === VWE_QR_MATRIX[gy][gx]) finderMatch++;
-        finderTotal++;
+        for (let gy = 0; gy < 25; gy++) {
+          const cy = y0 + (gy + 0.5) * cellH;
+          for (let gx = 0; gx < 25; gx++) {
+            const cx = x0 + (gx + 0.5) * cellW;
+            const b = bitAt(cx, cy);
+            if (b === "1") darkCount++;
+            if (b === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
+          }
+        }
+
+        const density = darkCount / 625;
+        if (density < 0.22 || density > 0.78) continue;
+
+        let finderMatch = 0;
+        for (const fc of FINDER_CELLS) {
+          const cx = x0 + (fc.x + 0.5) * cellW;
+          const cy = y0 + (fc.y + 0.5) * cellH;
+          if (bitAt(cx, cy) === fc.bit) finderMatch++;
+        }
+
+        const matrixAcc = matrixMatch / 625;
+        const finderAcc = finderMatch / FINDER_CELLS.length;
+        const score = matrixAcc * 0.55 + finderAcc * 0.45;
+        if (score > bestScore) bestScore = score;
       }
     }
   }
 
-  const qrDensity = qrDark / 625;
-  const finderAcc = finderMatch / Math.max(1, finderTotal);
-  const matrixAcc = matrixMatch / Math.max(1, matrixTotal);
-  const qrOk = qrDensity > 0.22 && qrDensity < 0.78 && finderAcc >= 0.65 && matrixAcc >= 0.52;
-  if (qrOk) score++;
+  return { found: bestScore >= 0.54, score: bestScore };
+}
 
-  // 2. Corner alignment marks (3+ of 4 corners showing dark alignment markings)
-  const corners = [
-    [cw * 0.015, ch * 0.02, cw * 0.065, ch * 0.09],
-    [cw * 0.935, ch * 0.02, cw * 0.985, ch * 0.09],
-    [cw * 0.015, ch * 0.90, cw * 0.065, ch * 0.98],
-    [cw * 0.935, ch * 0.90, cw * 0.985, ch * 0.98]
-  ];
-  let cornersDetected = 0;
-  for (const [x0, y0, x1, y1] of corners) {
-    let hits = 0;
-    for (let y = Math.floor(y0); y < Math.floor(y1); y += 2) {
-      for (let x = Math.floor(x0); x < Math.floor(x1); x += 2) {
-        if (isDarkAt(x, y, 130)) hits++;
-      }
-    }
-    if (hits >= 10) cornersDetected++;
+function scanSourceForQr(sourceEl) {
+  const w = sourceEl.width || sourceEl.videoWidth;
+  const h = sourceEl.height || sourceEl.videoHeight;
+  if (!w || !h) return false;
+
+  const base = document.createElement("canvas");
+  base.width = w;
+  base.height = h;
+  base.getContext("2d").drawImage(sourceEl, 0, 0, w, h);
+
+  // Check current orientation first
+  if (detectVweQrInCanvas(base).found) {
+    unlockScanAccess();
+    return true;
   }
-  const cornersOk = cornersDetected >= 3;
-  if (cornersOk) score++;
 
-  // 3. Left & right vertical margin lines (~9.4% and ~90.6% width)
-  let leftHits = 0;
-  let rightHits = 0;
-  let vertSamples = 0;
-  for (let y = Math.floor(ch * 0.15); y < Math.floor(ch * 0.85); y += 3) {
-    vertSamples++;
-    let lFound = false;
-    let rFound = false;
-    for (let dx = -4; dx <= 4; dx++) {
-      if (isDarkAt(cw * 0.094 + dx, y, 140)) lFound = true;
-      if (isDarkAt(cw * 0.906 + dx, y, 140)) rFound = true;
-    }
-    if (lFound) leftHits++;
-    if (rFound) rightHits++;
-  }
-  const marginsOk = (leftHits / Math.max(1, vertSamples)) >= 0.5 && (rightHits / Math.max(1, vertSamples)) >= 0.5;
-  if (marginsOk) score++;
+  // Check 90°, 180°, 270° rotations so sideways/upside-down captures still read the QR
+  let curr = base;
+  for (let i = 0; i < 3; i++) {
+    const next = document.createElement("canvas");
+    next.width = curr.height;
+    next.height = curr.width;
+    const nctx = next.getContext("2d");
+    nctx.translate(next.width / 2, next.height / 2);
+    nctx.rotate(Math.PI / 2);
+    nctx.drawImage(curr, -curr.width / 2, -curr.height / 2);
+    curr = next;
 
-  // 4. Horizontal ruled lines across writing area
-  let ruledHits = 0;
-  for (let y = Math.floor(ch * 0.14); y < Math.floor(ch * 0.90); y += 2) {
-    let darkAcross = 0;
-    for (let x = Math.floor(cw * 0.12); x < Math.floor(cw * 0.88); x += 5) {
-      if (isDarkAt(x, y, 155)) darkAcross++;
-    }
-    const colsChecked = Math.floor((cw * 0.76) / 5);
-    if (darkAcross / Math.max(1, colsChecked) >= 0.45) ruledHits++;
-  }
-  const ruledOk = ruledHits >= 12;
-  if (ruledOk) score++;
-
-  // 5. Top-right VWE mark in header
-  let vweDark = 0;
-  for (let y = Math.floor(ch * 0.025); y < Math.floor(ch * 0.12); y += 2) {
-    for (let x = Math.floor(cw * 0.79); x < Math.floor(cw * 0.90); x += 2) {
-      if (isDarkAt(x, y, 175)) vweDark++;
+    if (detectVweQrInCanvas(curr).found) {
+      unlockScanAccess();
+      return true;
     }
   }
-  const topRightVweOk = vweDark >= 12;
-  if (topRightVweOk) score++;
 
-  // Require QR + maximum sheet features (at least 4 out of 5 features)
-  const valid = qrOk && score >= 4;
-
-  return {
-    valid,
-    score,
-    maxScore,
-    reason: valid ? "Genuine VWE board answer sheet verified." : GENUINE_SHEET_MSG
-  };
+  return false;
 }
 
 // ==================== QR-GATED CAMERA SCANNER ====================
+function stopQrAutoLoop() {
+  if (qrScanRafId) {
+    cancelAnimationFrame(qrScanRafId);
+    qrScanRafId = null;
+  }
+}
+
+function startQrAutoLoop() {
+  stopQrAutoLoop();
+  let lastCheck = 0;
+  const tick = (now) => {
+    const video = document.getElementById("qrVideoEl");
+    if (!video || !qrStream) return;
+    if (now - lastCheck >= 350 && video.readyState >= 2) {
+      lastCheck = now;
+      if (scanSourceForQr(video)) {
+        syncQrUnlockUi();
+      }
+    }
+    qrScanRafId = requestAnimationFrame(tick);
+  };
+  qrScanRafId = requestAnimationFrame(tick);
+}
+
 async function openQrCamera() {
+  syncQrUnlockUi();
   toggleModal("qrCameraModal", true);
   try {
     qrStream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }
     });
-    document.getElementById("qrVideoEl").srcObject = qrStream;
+    const video = document.getElementById("qrVideoEl");
+    video.srcObject = qrStream;
+    video.onloadedmetadata = () => startQrAutoLoop();
   } catch (err) {
     closeQrCamera();
     showCustomPopup("Camera Error", "Unable to access camera: " + err.message, true);
@@ -651,6 +535,7 @@ async function openQrCamera() {
 }
 
 function closeQrCamera() {
+  stopQrAutoLoop();
   if (qrStream) {
     qrStream.getTracks().forEach(t => t.stop());
     qrStream = null;
@@ -660,9 +545,14 @@ function closeQrCamera() {
 
 function attemptQrGatedCapture() {
   const video = document.getElementById("qrVideoEl");
-  const check = inspectSheetFeatures(video);
+  if (!video || !video.videoWidth || !video.videoHeight) {
+    return showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
+  }
 
-  if (!check.valid) {
+  // Try scanning right now; unlocks immediately if recognized
+  scanSourceForQr(video);
+
+  if (!isQrScanUnlocked) {
     closeQrCamera();
     return showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
   }
@@ -717,9 +607,9 @@ async function processSheetFiles(files) {
         c.height = vp.height;
         await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
 
-        const check = inspectSheetFeatures(c);
-        if (!check.valid) {
-          showCustomPopup(GENUINE_SHEET_MSG, `${GENUINE_SHEET_MSG} (Page ${p} failed sheet verification).`, true);
+        scanSourceForQr(c);
+        if (!isQrScanUnlocked) {
+          showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
           continue;
         }
 
@@ -730,8 +620,8 @@ async function processSheetFiles(files) {
     } else if (file.type.startsWith("image/")) {
       const img = new Image();
       img.onload = () => {
-        const check = inspectSheetFeatures(img);
-        if (!check.valid) {
+        scanSourceForQr(img);
+        if (!isQrScanUnlocked) {
           return showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
         }
 
@@ -857,7 +747,6 @@ Return ONLY valid JSON:
     const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
     renderEvaluationReport(parsed, subject, elapsed);
 
-    // Save metrics to single Google Sheet
     const sheetUpdate = await postToSheet({
       action: "saveEvaluation",
       email: activeSession.email,
