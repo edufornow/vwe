@@ -12,7 +12,7 @@ let qrScanRafId = null;
 let authMode = "login";
 let isQrScanUnlocked = localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
 
-// Exact 25x25 QR matrix from paper.html
+// Exact 25x25 QR matrix from your paper.html
 const VWE_QR_MATRIX = [
   "1111111011001111001111111",
   "1000001000010001001000001",
@@ -40,24 +40,6 @@ const VWE_QR_MATRIX = [
   "1000001000011001010100111",
   "1111111011101101101011011"
 ];
-
-// Precompute 7x7 finder pattern coordinates (top-left, top-right, bottom-left of 25x25 grid)
-const FINDER_CELLS = (() => {
-  const cells = [];
-  const origins = [
-    [0, 0],
-    [18, 0],
-    [0, 18]
-  ];
-  for (const [ox, oy] of origins) {
-    for (let dy = 0; dy < 7; dy++) {
-      for (let dx = 0; dx < 7; dx++) {
-        cells.push({ x: ox + dx, y: oy + dy, bit: VWE_QR_MATRIX[oy + dy][ox + dx] });
-      }
-    }
-  }
-  return cells;
-})();
 
 window.addEventListener("DOMContentLoaded", () => {
   const paperSel = document.getElementById("paperNumberSelect");
@@ -373,87 +355,98 @@ async function previewSelectedBooklet() {
   }
 }
 
-// ==================== MULTI-SCALE QR SCANNER (UNLOCKS ON FIRST RECOGNITION) ====================
-function detectVweQrInCanvas(srcCanvas) {
-  const w = srcCanvas.width;
-  const h = srcCanvas.height;
-  if (!w || !h) return { found: false, score: 0 };
+// ==================== RELIABLE TOP-LEFT QR ZONE DETECTOR ====================
+function sampleQrZoneScore(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  if (!w || !h) return 0;
 
-  // Normalize into a fast working canvas keeping aspect ratio
-  const maxSide = 480;
-  const scale = Math.min(1, maxSide / Math.max(w, h));
-  const work = document.createElement("canvas");
-  work.width = Math.max(64, Math.round(w * scale));
-  work.height = Math.max(64, Math.round(h * scale));
-  const ctx = work.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(srcCanvas, 0, 0, work.width, work.height);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, w, h).data;
 
-  const img = ctx.getImageData(0, 0, work.width, work.height).data;
-  const cw = work.width;
-  const ch = work.height;
-
-  // Build fast grayscale luminance array
-  const lum = new Float32Array(cw * ch);
+  // Compute local brightness inside top-left quadrant where the QR sits
   let sum = 0;
-  for (let i = 0, p = 0; i < img.length; i += 4, p++) {
-    const v = 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2];
-    lum[p] = v;
-    sum += v;
+  let count = 0;
+  const maxX = Math.floor(w * 0.45);
+  const maxY = Math.floor(h * 0.45);
+  for (let y = 0; y < maxY; y += 2) {
+    for (let x = 0; x < maxX; x += 2) {
+      const idx = (y * w + x) * 4;
+      sum += 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
+      count++;
+    }
   }
-  const avgLum = sum / Math.max(1, lum.length);
-  const threshold = Math.min(215, Math.max(85, avgLum * 0.82));
+  const localAvg = sum / Math.max(1, count);
+  const thresh = Math.min(210, Math.max(80, localAvg * 0.76));
 
-  const bitAt = (x, y) => {
-    const px = Math.max(0, Math.min(cw - 1, Math.round(x)));
-    const py = Math.max(0, Math.min(ch - 1, Math.round(y)));
-    return lum[py * cw + px] < threshold ? "1" : "0";
+  const isDark = (x, y) => {
+    const px = Math.max(0, Math.min(w - 1, Math.round(x)));
+    const py = Math.max(0, Math.min(h - 1, Math.round(y)));
+    const idx = (py * w + px) * 4;
+    const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
+    return lum < thresh;
   };
 
   let bestScore = 0;
-  const minDim = Math.min(cw, ch);
-  const sizes = [minDim * 0.14, minDim * 0.22, minDim * 0.34, minDim * 0.50];
+  const boxSizes = [w * 0.14, w * 0.19, w * 0.25];
 
-  for (const boxSize of sizes) {
-    const stepX = Math.max(8, boxSize * 0.22);
-    const stepY = Math.max(8, boxSize * 0.22);
+  for (const size of boxSizes) {
+    for (let oy = 0.04; oy <= 0.24; oy += 0.04) {
+      for (let ox = 0.06; ox <= 0.28; ox += 0.04) {
+        const x0 = w * ox;
+        const y0 = h * oy;
+        if (x0 + size > w * 0.65 || y0 + size > h * 0.65) continue;
 
-    for (let y0 = 0; y0 <= ch - boxSize * 0.7; y0 += stepY) {
-      for (let x0 = 0; x0 <= cw - boxSize * 0.7; x0 += stepX) {
-        const cellW = boxSize / 25;
-        const cellH = boxSize / 25;
+        const cell = size / 25;
+        let darkCells = 0;
+        let transitions = 0;
+        let prevBit = null;
 
-        let darkCount = 0;
-        let matrixMatch = 0;
+        const finderOrigins = [
+          [0, 0],
+          [18, 0],
+          [0, 18]
+        ];
+        let finderDark = 0;
+        let finderTotal = 0;
 
         for (let gy = 0; gy < 25; gy++) {
-          const cy = y0 + (gy + 0.5) * cellH;
           for (let gx = 0; gx < 25; gx++) {
-            const cx = x0 + (gx + 0.5) * cellW;
-            const b = bitAt(cx, cy);
-            if (b === "1") darkCount++;
-            if (b === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
+            const dark = isDark(x0 + (gx + 0.5) * cell, y0 + (gy + 0.5) * cell);
+            if (dark) darkCells++;
+            if (prevBit !== null && prevBit !== dark) transitions++;
+            prevBit = dark;
           }
         }
 
-        const density = darkCount / 625;
-        if (density < 0.22 || density > 0.78) continue;
-
-        let finderMatch = 0;
-        for (const fc of FINDER_CELLS) {
-          const cx = x0 + (fc.x + 0.5) * cellW;
-          const cy = y0 + (fc.y + 0.5) * cellH;
-          if (bitAt(cx, cy) === fc.bit) finderMatch++;
+        for (const [fx, fy] of finderOrigins) {
+          for (let dy = 0; dy < 7; dy++) {
+            for (let dx = 0; dx < 7; dx++) {
+              const onBorder = dx === 0 || dx === 6 || dy === 0 || dy === 6;
+              const onCenter = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
+              if (onBorder || onCenter) {
+                finderTotal++;
+                if (isDark(x0 + (fx + dx + 0.5) * cell, y0 + (fy + dy + 0.5) * cell)) {
+                  finderDark++;
+                }
+              }
+            }
+          }
         }
 
-        const matrixAcc = matrixMatch / 625;
-        const finderAcc = finderMatch / FINDER_CELLS.length;
-        const score = matrixAcc * 0.55 + finderAcc * 0.45;
-        if (score > bestScore) bestScore = score;
+        const density = darkCells / 625;
+        const transitionRatio = transitions / 625;
+        const finderRatio = finderDark / Math.max(1, finderTotal);
+
+        if (density >= 0.28 && density <= 0.72 && transitionRatio >= 0.32 && finderRatio >= 0.52) {
+          const score = finderRatio * 0.5 + Math.min(1, transitionRatio * 1.4) * 0.5;
+          if (score > bestScore) bestScore = score;
+        }
       }
     }
   }
 
-  return { found: bestScore >= 0.54, score: bestScore };
+  return bestScore;
 }
 
 function scanSourceForQr(sourceEl) {
@@ -462,17 +455,16 @@ function scanSourceForQr(sourceEl) {
   if (!w || !h) return false;
 
   const base = document.createElement("canvas");
-  base.width = w;
-  base.height = h;
-  base.getContext("2d").drawImage(sourceEl, 0, 0, w, h);
+  base.width = Math.min(w, 640);
+  base.height = Math.round((base.width / w) * h);
+  base.getContext("2d").drawImage(sourceEl, 0, 0, base.width, base.height);
 
-  // Check current orientation first
-  if (detectVweQrInCanvas(base).found) {
+  if (sampleQrZoneScore(base) >= 0.52) {
     unlockScanAccess();
     return true;
   }
 
-  // Check 90°, 180°, 270° rotations so sideways/upside-down captures still read the QR
+  // Test 90°, 180°, and 270° rotations
   let curr = base;
   for (let i = 0; i < 3; i++) {
     const next = document.createElement("canvas");
@@ -484,7 +476,7 @@ function scanSourceForQr(sourceEl) {
     nctx.drawImage(curr, -curr.width / 2, -curr.height / 2);
     curr = next;
 
-    if (detectVweQrInCanvas(curr).found) {
+    if (sampleQrZoneScore(curr) >= 0.52) {
       unlockScanAccess();
       return true;
     }
@@ -549,7 +541,7 @@ function attemptQrGatedCapture() {
     return showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
   }
 
-  // Try scanning right now; unlocks immediately if recognized
+  // Check QR right on tap; unlocks immediately if recognized
   scanSourceForQr(video);
 
   if (!isQrScanUnlocked) {
