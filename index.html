@@ -48,6 +48,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
     <script>
         if (window['pdfjs-dist/build/pdf']) {
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -82,7 +83,6 @@
         ::-webkit-scrollbar-thumb { background: #163322; border-radius: 999px; }
         ::-webkit-scrollbar-thumb:hover { background: #00cc6a; }
 
-        /* Print Layout Matching Your A4 Landscape Sheet */
         @media print {
             body * { visibility: hidden; }
             #printSheetRoot, #printSheetRoot * { visibility: visible; }
@@ -118,7 +118,7 @@
         </div>
     </div>
 
-    <!-- ==================== 2. REQUIRED SIGN-IN / REGISTER SCREEN (NO GUEST MODE) ==================== -->
+    <!-- ==================== 2. REQUIRED SIGN-IN / REGISTER SCREEN ==================== -->
     <div id="authGateScreen" class="fixed inset-0 z-[90] bg-[#050a07]/95 backdrop-blur-xl hidden flex items-center justify-center p-4 overflow-y-auto">
         <div class="glass-card animate-slide-up max-w-md w-full rounded-3xl p-6 sm:p-7 border-vwe-500/40 shadow-2xl space-y-5 my-auto">
             <div class="text-center space-y-1.5">
@@ -129,7 +129,6 @@
                 <p class="text-xs text-gray-400">Key-locked account required • Synced to Google Sheets</p>
             </div>
 
-            <!-- Mode Tabs -->
             <div class="grid grid-cols-2 gap-1.5 bg-slate-950/90 p-1 rounded-xl border border-vwe-900 text-xs font-bold">
                 <button id="tabLoginBtn" onclick="switchAuthTab('login')" class="py-2 rounded-lg bg-vwe-600 text-white transition">Sign In</button>
                 <button id="tabRegisterBtn" onclick="switchAuthTab('register')" class="py-2 rounded-lg text-gray-400 hover:text-white transition">Register w/ Key</button>
@@ -165,7 +164,7 @@
         </div>
     </div>
 
-    <!-- ==================== CUSTOM STYLED MODAL / TOAST POPUP (NO NATIVE alert()) ==================== -->
+    <!-- ==================== CUSTOM STYLED MODAL / TOAST POPUP ==================== -->
     <div id="customPopupModal" class="fixed inset-0 z-[120] bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4">
         <div class="glass-card animate-slide-up max-w-sm w-full rounded-2xl p-5 border-vwe-400/50 shadow-2xl space-y-4">
             <div class="flex items-start gap-3">
@@ -199,12 +198,15 @@
                         VWE <span class="neon-text ml-1">Evaluator</span><span class="text-[10px] text-vwe-400 align-top ml-0.5">™</span>
                     </h1>
                     <p class="text-[10px] sm:text-[11px] text-vwe-100/70 font-medium">
-                        19-PAPER BOOKLETS • QR CAMERA GATE • TOP-RIGHT VWE CHECK
+                        19-PAPER BOOKLETS • QR UNLOCK • ALL-PAPER SCANNER
                     </p>
                 </div>
             </div>
 
             <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                <span id="qrGateStatusBadge" class="text-[10px] sm:text-[11px] px-2.5 py-1.5 rounded-xl bg-amber-950/80 text-amber-300 border border-amber-500/30 font-bold flex items-center gap-1.5">
+                    <i class="fa-solid fa-lock"></i> QR Locked
+                </span>
                 <button onclick="openPaperSheetModal()" class="text-[11px] sm:text-xs px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-vwe-200 border border-vwe-500/30 font-semibold flex items-center gap-1.5 transition">
                     <i class="fa-solid fa-file-lines text-vwe-400"></i> <span class="hidden xs:inline">Answer</span> Sheet
                 </button>
@@ -254,10 +256,10 @@
         <!-- TWO-COLUMN EVALUATOR GRID -->
         <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
 
-            <!-- LEFT COLUMN: BOOKLETS & QR-GATED SCANNER -->
+            <!-- LEFT COLUMN: BOOKLETS & QR SCAN UNLOCK -->
             <div class="lg:col-span-5 space-y-5">
 
-                <!-- BOOKLET SELECTION (THE 2 PDFS IN VWE-MATERIAL/) -->
+                <!-- BOOKLET SELECTION -->
                 <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3.5">
                     <div class="flex items-center justify-between border-b border-vwe-900 pb-2.5">
                         <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
@@ -315,26 +317,26 @@
                     </div>
                 </div>
 
-                <!-- QR-GATED SCANNER & SHEET UPLOAD -->
+                <!-- QR SCAN UNLOCK & ALL-PAPER SCANNER -->
                 <div class="glass-card rounded-2xl p-4 sm:p-5 space-y-3.5">
                     <div class="flex items-center justify-between border-b border-vwe-900 pb-2.5">
                         <h2 class="text-sm font-extrabold text-white flex items-center gap-2">
-                            <i class="fa-solid fa-qrcode text-vwe-400"></i> QR-Gated Sheet Scanner
+                            <i class="fa-solid fa-qrcode text-vwe-400"></i> QR Unlock & Paper Scanner
                         </h2>
                         <button onclick="openQrCamera()" class="text-xs bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-3 py-1.5 rounded-xl flex items-center gap-1.5 shadow transition">
-                            <i class="fa-solid fa-camera"></i> Scan Sheet
+                            <i class="fa-solid fa-camera"></i> Scan QR / Sheet
                         </button>
                     </div>
 
-                    <p class="text-[11px] text-gray-400 leading-relaxed">
-                        Camera scan requires the <strong class="text-vwe-300">top-left VWE QR matrix</strong> to capture, and evaluation checks for the <strong class="text-vwe-300">top-right VWE sign</strong> before grading.
+                    <p id="scannerFlowStatus" class="text-[11px] text-gray-400 leading-relaxed">
+                        Step 1: Scan the sheet <strong class="text-vwe-300">QR code</strong> once to unlock scanning for <strong class="text-vwe-300">all papers</strong>.
                     </p>
 
-                    <div onclick="document.getElementById('sheetFileInput').click()" class="border-2 border-dashed border-vwe-500/35 hover:border-vwe-400 bg-slate-950/50 rounded-xl p-4 text-center cursor-pointer transition space-y-1">
+                    <div onclick="handleUploadBoxClick()" class="border-2 border-dashed border-vwe-500/35 hover:border-vwe-400 bg-slate-950/50 rounded-xl p-4 text-center cursor-pointer transition space-y-1">
                         <input type="file" id="sheetFileInput" accept="image/*,application/pdf" multiple class="hidden" onchange="handleSheetFiles(event)">
                         <i class="fa-solid fa-cloud-arrow-up text-vwe-400 text-lg"></i>
                         <div class="text-xs font-bold text-white">Upload Scanned Sheets / PDFs</div>
-                        <div class="text-[10px] text-gray-400">Auto-compressed for fast evaluation</div>
+                        <div class="text-[10px] text-gray-400">Unlocked automatically after QR scan</div>
                     </div>
 
                     <div id="attachedSheetsBox" class="hidden space-y-2">
@@ -351,7 +353,7 @@
                     </div>
 
                     <button id="runEvalBtn" onclick="startEvaluation()" class="w-full bg-gradient-to-r from-vwe-500 via-vwe-600 to-vwe-700 hover:from-vwe-400 hover:to-vwe-600 text-white font-black py-3.5 rounded-xl shadow-lg text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition">
-                        <i class="fa-solid fa-bolt text-amber-300"></i> Verify Top-Right VWE & Evaluate
+                        <i class="fa-solid fa-bolt text-amber-300"></i> Evaluate Attached Papers
                     </button>
                 </div>
             </div>
@@ -366,13 +368,13 @@
                         </div>
                         <h3 class="text-base sm:text-lg font-extrabold text-white">Awaiting Verified Board Sheet</h3>
                         <p class="text-xs text-gray-400 max-w-md mx-auto leading-relaxed">
-                            Scan your sheet using the QR-gated camera or upload an image/PDF with the top-right <strong>VWE</strong> mark to generate step-wise CBSE scoring.
+                            Scan the QR code first to unlock scanning for all papers, then snap or upload your answer sheets to generate step-wise CBSE scoring.
                         </p>
                     </div>
 
                     <div id="reportLoadingState" class="hidden my-auto py-20 text-center space-y-3">
                         <div class="w-12 h-12 mx-auto rounded-full border-4 border-vwe-900 border-t-vwe-400 animate-spin"></div>
-                        <div class="text-sm font-bold text-white">Verifying Top-Right VWE Mark & Grading...</div>
+                        <div class="text-sm font-bold text-white">Grading Answer Sheet...</div>
                         <div id="evalElapsedText" class="text-xs text-vwe-300 font-mono">0.0s</div>
                     </div>
 
@@ -442,27 +444,27 @@
         </section>
     </main>
 
-    <!-- ==================== QR-GATED CAMERA MODAL (NO AUTO-ALIGN MARKERS) ==================== -->
+    <!-- ==================== QR SCANNER MODAL ==================== -->
     <div id="qrCameraModal" class="fixed inset-0 z-[80] bg-black/95 hidden flex items-center justify-center p-4">
         <div class="glass-card animate-slide-up max-w-md w-full rounded-2xl p-4 space-y-3 border-vwe-500/40">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-extrabold text-vwe-400 uppercase flex items-center gap-2">
-                    <i class="fa-solid fa-qrcode"></i> Top-Left QR Scanner Gate
+                    <i class="fa-solid fa-qrcode"></i> QR Code Scanner
                 </span>
                 <button onclick="closeQrCamera()" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
 
             <div class="relative rounded-xl overflow-hidden bg-black aspect-[4/3] border border-vwe-500/30">
                 <video id="qrVideoEl" autoplay playsinline class="w-full h-full object-cover"></video>
-                <div class="absolute top-3 left-3 w-20 h-20 border-2 border-vwe-400 rounded-lg bg-vwe-500/10 pointer-events-none flex items-end justify-center pb-1">
-                    <span class="text-[9px] font-mono font-bold text-emerald-300 bg-black/80 px-1.5 rounded">QR ZONE</span>
+                <div class="absolute inset-6 border-2 border-dashed border-vwe-400/70 rounded-xl pointer-events-none flex items-end justify-center pb-2">
+                    <span class="text-[10px] font-mono font-bold text-emerald-300 bg-black/80 px-2 py-0.5 rounded">ALIGN QR CODE</span>
                 </div>
             </div>
 
             <div class="flex items-center justify-between gap-2">
-                <span id="qrScanHint" class="text-[11px] text-gray-300">Point top-left QR into frame</span>
-                <button onclick="attemptQrGatedCapture()" class="bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs uppercase">
-                    Verify QR & Snap
+                <span id="qrScanHint" class="text-[11px] text-gray-300">Point QR into frame to unlock scanning</span>
+                <button id="qrSnapBtn" onclick="attemptQrGatedCapture()" class="bg-vwe-500 hover:bg-vwe-400 text-black font-extrabold px-4 py-2 rounded-xl text-xs uppercase">
+                    Scan & Snap
                 </button>
             </div>
             <canvas id="qrWorkCanvas" class="hidden"></canvas>
@@ -473,7 +475,7 @@
     <div id="paperSheetModal" class="fixed inset-0 z-[80] bg-black/90 backdrop-blur-sm hidden flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
         <div class="glass-card animate-slide-up max-w-5xl w-full rounded-2xl p-4 sm:p-6 space-y-4 border-vwe-500/40 my-auto">
             <div class="flex items-center justify-between border-b border-vwe-900 pb-3">
-                <h3 class="text-sm sm:text-base font-extrabold text-white">VWE A4 Landscape Board Sheet (21 Lines • Top-Right VWE)</h3>
+                <h3 class="text-sm sm:text-base font-extrabold text-white">VWE A4 Landscape Board Sheet (21 Lines)</h3>
                 <button onclick="toggleModal('paperSheetModal', false)" class="text-gray-400 hover:text-white"><i class="fa-solid fa-xmark text-lg"></i></button>
             </div>
 
@@ -482,13 +484,11 @@
                     <div style="position:absolute;top:0;bottom:0;left:28mm;width:1.1pt;background:#000;z-index:2;"></div>
                     <div style="position:absolute;top:0;bottom:0;right:28mm;width:1.1pt;background:#000;z-index:2;"></div>
 
-                    <!-- Header with Top-Left Custom QR & Top-Right VWE Sign -->
                     <div style="height:26mm;display:flex;align-items:center;justify-content:space-between;padding:0 32mm;position:relative;box-sizing:border-box;">
                         <div id="modalQrBox" style="width:19.5mm;height:19.5mm;padding:0.75mm;background:#fff;display:flex;align-items:center;justify-content:center;"></div>
                         <div style="font-size:26pt;font-weight:900;letter-spacing:-1.2pt;color:#7a7a7a;font-style:italic;user-select:none;">VWE</div>
                     </div>
 
-                    <!-- 21 Ruled Lines (8mm each = 168mm) -->
                     <div id="modalRuledLines" style="height:168mm;border-top:1.1pt solid #000;display:flex;flex-direction:column;box-sizing:border-box;"></div>
                     <div style="height:16mm;box-sizing:border-box;"></div>
                 </div>
@@ -518,7 +518,6 @@
                 </div>
             </div>
 
-            <!-- Dummy Monthly Payment Option (UPI setup pending) -->
             <div class="p-3.5 rounded-xl bg-slate-950/90 border border-vwe-500/30 flex items-center justify-between gap-3">
                 <div>
                     <div class="text-xs sm:text-sm font-bold text-white">Monthly Pass (30 Days)</div>
@@ -529,7 +528,6 @@
                 </button>
             </div>
 
-            <!-- Admin Add Referral / Permanent Key -->
             <details class="border-t border-vwe-900 pt-3">
                 <summary class="text-xs font-bold text-gray-400 cursor-pointer hover:text-vwe-300">Admin: Add Permanent Referral Key</summary>
                 <div class="mt-2.5 space-y-2 bg-slate-950 p-3 rounded-xl border border-vwe-900">
