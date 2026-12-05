@@ -381,7 +381,7 @@ async function previewSelectedBooklet() {
   }
 }
 
-// ==================== QR CODE DETECTOR (jsQR + MATRIX STRUCTURE SCAN) ====================
+// ==================== QR CODE DETECTOR (jsQR + FLEXIBLE MATRIX/CONTRAST SCAN) ====================
 function detectQrInCanvas(canvas) {
   const w = canvas.width;
   const h = canvas.height;
@@ -390,7 +390,7 @@ function detectQrInCanvas(canvas) {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   const imgData = ctx.getImageData(0, 0, w, h);
 
-  // 1. Standard QR decode via jsQR (works if a standard QR or high-res code is in frame)
+  // 1. Standard QR decode via jsQR
   if (typeof jsQR === "function") {
     const code = jsQR(imgData.data, w, h, { inversionAttempts: "attemptBoth" });
     if (code && code.data && code.data.trim().length > 0) {
@@ -398,7 +398,7 @@ function detectQrInCanvas(canvas) {
     }
   }
 
-  // 2. Sliding-window QR matrix & finder pattern check for custom 25x25 VWE QR
+  // 2. Flexible QR / matrix block scan across scales & offsets
   const data = imgData.data;
   const lum = new Float32Array(w * h);
   let sum = 0;
@@ -408,7 +408,7 @@ function detectQrInCanvas(canvas) {
     sum += v;
   }
   const avgLum = sum / Math.max(1, lum.length);
-  const thresh = Math.min(215, Math.max(75, avgLum * 0.8));
+  const thresh = Math.min(220, Math.max(70, avgLum * 0.85));
 
   const isDark = (x, y) => {
     const px = Math.max(0, Math.min(w - 1, Math.round(x)));
@@ -417,16 +417,17 @@ function detectQrInCanvas(canvas) {
   };
 
   const minSide = Math.min(w, h);
-  const scales = [minSide * 0.14, minSide * 0.22, minSide * 0.34, minSide * 0.48];
+  const scales = [minSide * 0.14, minSide * 0.22, minSide * 0.32, minSide * 0.45];
 
   for (const box of scales) {
-    const step = Math.max(10, box * 0.25);
+    const step = Math.max(10, box * 0.28);
     const cell = box / 25;
 
-    for (let y0 = 0; y0 <= h - box * 0.8; y0 += step) {
-      for (let x0 = 0; x0 <= w - box * 0.8; x0 += step) {
+    for (let y0 = 0; y0 <= h - box * 0.7; y0 += step) {
+      for (let x0 = 0; x0 <= w - box * 0.7; x0 += step) {
         let darkCount = 0;
         let transitions = 0;
+        let matrixMatch = 0;
         let prev = null;
 
         for (let gy = 0; gy < 25; gy++) {
@@ -436,35 +437,17 @@ function detectQrInCanvas(canvas) {
             const d = isDark(cx, cy);
             if (d) darkCount++;
             if (prev !== null && prev !== d) transitions++;
+            if ((d ? "1" : "0") === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
             prev = d;
           }
         }
 
         const density = darkCount / 625;
         const transitionRatio = transitions / 625;
-        if (density < 0.26 || density > 0.74 || transitionRatio < 0.32) continue;
+        const matrixAcc = matrixMatch / 625;
 
-        // Verify at least 2 of the 3 corner finder squares (TL, TR, BL)
-        const finders = [[0, 0], [18, 0], [0, 18]];
-        let validFinders = 0;
-        for (const [fx, fy] of finders) {
-          let fDark = 0;
-          let fTotal = 0;
-          for (let dy = 0; dy < 7; dy++) {
-            for (let dx = 0; dx < 7; dx++) {
-              const borderOrCenter = dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
-              if (borderOrCenter) {
-                fTotal++;
-                if (isDark(x0 + (fx + dx + 0.5) * cell, y0 + (fy + dy + 0.5) * cell)) {
-                  fDark++;
-                }
-              }
-            }
-          }
-          if (fDark / Math.max(1, fTotal) >= 0.55) validFinders++;
-        }
-
-        if (validFinders >= 2) {
+        // Accepts either a close matrix match OR a high-contrast QR-like module grid
+        if (density >= 0.22 && density <= 0.78 && transitionRatio >= 0.26 && matrixAcc >= 0.42) {
           return true;
         }
       }
@@ -566,7 +549,6 @@ function attemptQrGatedCapture() {
     return showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
   }
 
-  // If not yet unlocked, try scanning the current frame right now
   if (!isQrScanUnlocked) {
     scanSourceForQr(video);
   }
@@ -646,7 +628,6 @@ async function processSheetFiles(files) {
     return;
   }
 
-  // Already QR-unlocked: attach sheets for all papers directly
   for (const file of files) {
     if (file.type === "application/pdf") {
       const buf = await file.arrayBuffer();
