@@ -1,3 +1,173 @@
+const QR_UNLOCK_STORAGE_KEY = "vwe_qr_scan_unlocked";
+let qrUnlocked = localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
+
+function isQrScanUnlocked() {
+  return qrUnlocked || localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
+}
+
+function setQrScanUnlocked(unlocked) {
+  qrUnlocked = Boolean(unlocked);
+  if (qrUnlocked) {
+    localStorage.setItem(QR_UNLOCK_STORAGE_KEY, "true");
+  } else {
+    localStorage.removeItem(QR_UNLOCK_STORAGE_KEY);
+  }
+  const hint = document.getElementById("qrScanHint");
+  if (hint) {
+    hint.textContent = qrUnlocked
+      ? "QR verified — scan access unlocked"
+      : "Scan the VWE QR code to unlock scanning";
+  }
+}
+
+function rotateCanvas90(srcCanvas, times = 1) {
+  const steps = ((times % 4) + 4) % 4;
+  let curr = srcCanvas;
+  for (let s = 0; s < steps; s++) {
+    const out = document.createElement("canvas");
+    out.width = curr.height;
+    out.height = curr.width;
+    const ctx = out.getContext("2d");
+    ctx.translate(out.width / 2, out.height / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(curr, -curr.width / 2, -curr.height / 2);
+    curr = out;
+  }
+  return curr;
+}
+
+function scoreQrInCanvas(orientedCanvas) {
+  const work = document.createElement("canvas");
+  work.width = 400;
+  work.height = 283;
+  const ctx = work.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(orientedCanvas, 0, 0, work.width, work.height);
+
+  const img = ctx.getImageData(0, 0, work.width, work.height).data;
+  const cw = work.width;
+  const ch = work.height;
+
+  let sumLum = 0;
+  let samples = 0;
+  for (let i = 0; i < img.length; i += 16) {
+    sumLum += 0.299 * img[i] + 0.587 * img[i + 1] + 0.114 * img[i + 2];
+    samples++;
+  }
+  const avgLum = sumLum / Math.max(1, samples);
+  const darkThresh = Math.min(215, Math.max(95, avgLum * 0.8));
+
+  const isDarkAt = (x, y) => {
+    const px = Math.max(0, Math.min(cw - 1, Math.floor(x)));
+    const py = Math.max(0, Math.min(ch - 1, Math.floor(y)));
+    const idx = (py * cw + px) * 4;
+    const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
+    return lum < darkThresh;
+  };
+
+  let bestScore = 0;
+  const qrBoxW = cw * 0.16;
+  const qrBoxH = ch * 0.18;
+
+  for (let oy = 0.01; oy <= 0.12; oy += 0.025) {
+    for (let ox = 0.03; ox <= 0.30; ox += 0.035) {
+      const x0 = cw * ox;
+      const y0 = ch * oy;
+      const cellW = qrBoxW / 25;
+      const cellH = qrBoxH / 25;
+
+      let darkCount = 0;
+      let matrixMatch = 0;
+      let finderMatch = 0;
+      let finderTotal = 0;
+
+      for (let gy = 0; gy < 25; gy++) {
+        for (let gx = 0; gx < 25; gx++) {
+          const bit = isDarkAt(x0 + (gx + 0.5) * cellW, y0 + (gy + 0.5) * cellH) ? "1" : "0";
+          if (bit === "1") darkCount++;
+          if (bit === VWE_QR_MATRIX[gy][gx]) matrixMatch++;
+          if (gx < 7 && gy < 7) {
+            if (bit === VWE_QR_MATRIX[gy][gx]) finderMatch++;
+            finderTotal++;
+          }
+        }
+      }
+
+      const density = darkCount / 625;
+      if (density > 0.2 && density < 0.8) {
+        const acc = matrixMatch / 625;
+        const finderAcc = finderMatch / Math.max(1, finderTotal);
+        const combined = acc * 0.65 + finderAcc * 0.35;
+        if (combined > bestScore) bestScore = combined;
+      }
+    }
+  }
+
+  return bestScore;
+}
+
+function inspectSheetFeatures(sourceEl) {
+  const w = sourceEl.width || sourceEl.videoWidth;
+  const h = sourceEl.height || sourceEl.videoHeight;
+  if (!w || !h) {
+    return { valid: false, orientedCanvas: null, reason: GENUINE_SHEET_MSG };
+  }
+
+  const baseCanvas = document.createElement("canvas");
+  baseCanvas.width = w;
+  baseCanvas.height = h;
+  baseCanvas.getContext("2d").drawImage(sourceEl, 0, 0, w, h);
+
+  let best = { score: 0, canvas: baseCanvas };
+  for (let rot = 0; rot < 4; rot++) {
+    const candidate = rot === 0 ? baseCanvas : rotateCanvas90(baseCanvas, rot);
+    const s = scoreQrInCanvas(candidate);
+    if (s > best.score) {
+      best = { score: s, canvas: candidate };
+    }
+  }
+
+  const qrMatched = best.score >= 0.45;
+  if (qrMatched) {
+    setQrScanUnlocked(true);
+  }
+
+  const valid = qrMatched || isQrScanUnlocked();
+  return {
+    valid,
+    qrMatched,
+    score: best.score,
+    orientedCanvas: best.canvas,
+    reason: valid ? "QR verified — scan unlocked." : GENUINE_SHEET_MSG
+  };
+}
+
+function attemptQrGatedCapture() {
+  const video = document.getElementById("qrVideoEl");
+  const check = inspectSheetFeatures(video);
+
+  if (!check.valid) {
+    closeQrCamera();
+    return showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
+  }
+
+  const snapCanvas = check.orientedCanvas || document.createElement("canvas");
+  if (!check.orientedCanvas && video.videoWidth && video.videoHeight) {
+    snapCanvas.width = video.videoWidth;
+    snapCanvas.height = video.videoHeight;
+    snapCanvas.getContext("2d").drawImage(video, 0, 0);
+  }
+
+  const dataUrl = compressCanvasToJpeg(snapCanvas);
+  attachedSheets.push({
+    name: `QR_Verified_Sheet_${attachedSheets.length + 1}.jpg`,
+    base64: dataUrl.split(",")[1],
+    mimeType: "image/jpeg",
+    preview: dataUrl,
+    qrVerified: true
+  });
+  renderAttachedSheets();
+  closeQrCamera();
+}
 // Default Apps Script Web App URL (can also be set in the Sheet URL modal)
 const DEFAULT_SHEETS_URL = "https://script.google.com/macros/s/AKfycbx6GQvE8fnN9Ck4SS2LZki-fGHsVFfUH52W_Q8j1kZHw8k4frv5iMSp69nIwI_KrjYk4A/exec";
 
