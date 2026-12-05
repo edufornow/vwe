@@ -60,7 +60,7 @@ window.addEventListener("DOMContentLoaded", () => {
   runBootLoading();
 });
 
-// ==================== QR UNLOCK STATE ====================
+// ==================== QR UNLOCK STATE (UNLOCKS ALL PAPERS ON FIRST SCAN) ====================
 function unlockScanAccess() {
   isQrScanUnlocked = true;
   localStorage.setItem(QR_UNLOCK_STORAGE_KEY, "true");
@@ -68,19 +68,45 @@ function unlockScanAccess() {
 }
 
 function syncQrUnlockUi() {
+  const badge = document.getElementById("qrGateStatusBadge");
+  const status = document.getElementById("scannerFlowStatus");
   const hint = document.getElementById("qrScanHint");
-  if (hint) {
-    if (isQrScanUnlocked) {
-      hint.textContent = "QR verified — scan access unlocked";
+  const snapBtn = document.getElementById("qrSnapBtn");
+
+  if (isQrScanUnlocked) {
+    if (badge) {
+      badge.className = "text-[10px] sm:text-[11px] px-2.5 py-1.5 rounded-xl bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5";
+      badge.innerHTML = '<i class="fa-solid fa-lock-open"></i> QR Unlocked';
+    }
+    if (status) {
+      status.innerHTML = 'QR verified — <strong class="text-emerald-400">scanning unlocked for all papers</strong>. Snap or upload any sheet.';
+    }
+    if (hint) {
+      hint.textContent = "Unlocked for all papers — tap Snap Sheet";
       hint.className = "text-[11px] font-bold text-emerald-400";
-    } else {
+    }
+    if (snapBtn) {
+      snapBtn.textContent = "Snap Sheet";
+    }
+  } else {
+    if (badge) {
+      badge.className = "text-[10px] sm:text-[11px] px-2.5 py-1.5 rounded-xl bg-amber-950/80 text-amber-300 border border-amber-500/30 font-bold flex items-center gap-1.5";
+      badge.innerHTML = '<i class="fa-solid fa-lock"></i> QR Locked';
+    }
+    if (status) {
+      status.innerHTML = 'Step 1: Scan the sheet <strong class="text-vwe-300">QR code</strong> once to unlock scanning for <strong class="text-vwe-300">all papers</strong>.';
+    }
+    if (hint) {
       hint.textContent = "Point QR into frame to unlock scanning";
       hint.className = "text-[11px] text-gray-300";
+    }
+    if (snapBtn) {
+      snapBtn.textContent = "Scan & Snap";
     }
   }
 }
 
-// ==================== CUSTOM POPUPS (NO alert()) ====================
+// ==================== CUSTOM POPUPS ====================
 function showCustomPopup(title, message, isError = false) {
   document.getElementById("popupTitle").textContent = title;
   document.getElementById("popupBody").textContent = message;
@@ -355,98 +381,97 @@ async function previewSelectedBooklet() {
   }
 }
 
-// ==================== RELIABLE TOP-LEFT QR ZONE DETECTOR ====================
-function sampleQrZoneScore(canvas) {
+// ==================== QR CODE DETECTOR (jsQR + MATRIX STRUCTURE SCAN) ====================
+function detectQrInCanvas(canvas) {
   const w = canvas.width;
   const h = canvas.height;
-  if (!w || !h) return 0;
+  if (!w || !h) return false;
 
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const img = ctx.getImageData(0, 0, w, h).data;
+  const imgData = ctx.getImageData(0, 0, w, h);
 
-  // Compute local brightness inside top-left quadrant where the QR sits
-  let sum = 0;
-  let count = 0;
-  const maxX = Math.floor(w * 0.45);
-  const maxY = Math.floor(h * 0.45);
-  for (let y = 0; y < maxY; y += 2) {
-    for (let x = 0; x < maxX; x += 2) {
-      const idx = (y * w + x) * 4;
-      sum += 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
-      count++;
+  // 1. Standard QR decode via jsQR (works if a standard QR or high-res code is in frame)
+  if (typeof jsQR === "function") {
+    const code = jsQR(imgData.data, w, h, { inversionAttempts: "attemptBoth" });
+    if (code && code.data && code.data.trim().length > 0) {
+      return true;
     }
   }
-  const localAvg = sum / Math.max(1, count);
-  const thresh = Math.min(210, Math.max(80, localAvg * 0.76));
+
+  // 2. Sliding-window QR matrix & finder pattern check for custom 25x25 VWE QR
+  const data = imgData.data;
+  const lum = new Float32Array(w * h);
+  let sum = 0;
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    const v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+    lum[p] = v;
+    sum += v;
+  }
+  const avgLum = sum / Math.max(1, lum.length);
+  const thresh = Math.min(215, Math.max(75, avgLum * 0.8));
 
   const isDark = (x, y) => {
     const px = Math.max(0, Math.min(w - 1, Math.round(x)));
     const py = Math.max(0, Math.min(h - 1, Math.round(y)));
-    const idx = (py * w + px) * 4;
-    const lum = 0.299 * img[idx] + 0.587 * img[idx + 1] + 0.114 * img[idx + 2];
-    return lum < thresh;
+    return lum[py * w + px] < thresh;
   };
 
-  let bestScore = 0;
-  const boxSizes = [w * 0.14, w * 0.19, w * 0.25];
+  const minSide = Math.min(w, h);
+  const scales = [minSide * 0.14, minSide * 0.22, minSide * 0.34, minSide * 0.48];
 
-  for (const size of boxSizes) {
-    for (let oy = 0.04; oy <= 0.24; oy += 0.04) {
-      for (let ox = 0.06; ox <= 0.28; ox += 0.04) {
-        const x0 = w * ox;
-        const y0 = h * oy;
-        if (x0 + size > w * 0.65 || y0 + size > h * 0.65) continue;
+  for (const box of scales) {
+    const step = Math.max(10, box * 0.25);
+    const cell = box / 25;
 
-        const cell = size / 25;
-        let darkCells = 0;
+    for (let y0 = 0; y0 <= h - box * 0.8; y0 += step) {
+      for (let x0 = 0; x0 <= w - box * 0.8; x0 += step) {
+        let darkCount = 0;
         let transitions = 0;
-        let prevBit = null;
-
-        const finderOrigins = [
-          [0, 0],
-          [18, 0],
-          [0, 18]
-        ];
-        let finderDark = 0;
-        let finderTotal = 0;
+        let prev = null;
 
         for (let gy = 0; gy < 25; gy++) {
+          const cy = y0 + (gy + 0.5) * cell;
           for (let gx = 0; gx < 25; gx++) {
-            const dark = isDark(x0 + (gx + 0.5) * cell, y0 + (gy + 0.5) * cell);
-            if (dark) darkCells++;
-            if (prevBit !== null && prevBit !== dark) transitions++;
-            prevBit = dark;
+            const cx = x0 + (gx + 0.5) * cell;
+            const d = isDark(cx, cy);
+            if (d) darkCount++;
+            if (prev !== null && prev !== d) transitions++;
+            prev = d;
           }
         }
 
-        for (const [fx, fy] of finderOrigins) {
+        const density = darkCount / 625;
+        const transitionRatio = transitions / 625;
+        if (density < 0.26 || density > 0.74 || transitionRatio < 0.32) continue;
+
+        // Verify at least 2 of the 3 corner finder squares (TL, TR, BL)
+        const finders = [[0, 0], [18, 0], [0, 18]];
+        let validFinders = 0;
+        for (const [fx, fy] of finders) {
+          let fDark = 0;
+          let fTotal = 0;
           for (let dy = 0; dy < 7; dy++) {
             for (let dx = 0; dx < 7; dx++) {
-              const onBorder = dx === 0 || dx === 6 || dy === 0 || dy === 6;
-              const onCenter = dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4;
-              if (onBorder || onCenter) {
-                finderTotal++;
+              const borderOrCenter = dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
+              if (borderOrCenter) {
+                fTotal++;
                 if (isDark(x0 + (fx + dx + 0.5) * cell, y0 + (fy + dy + 0.5) * cell)) {
-                  finderDark++;
+                  fDark++;
                 }
               }
             }
           }
+          if (fDark / Math.max(1, fTotal) >= 0.55) validFinders++;
         }
 
-        const density = darkCells / 625;
-        const transitionRatio = transitions / 625;
-        const finderRatio = finderDark / Math.max(1, finderTotal);
-
-        if (density >= 0.28 && density <= 0.72 && transitionRatio >= 0.32 && finderRatio >= 0.52) {
-          const score = finderRatio * 0.5 + Math.min(1, transitionRatio * 1.4) * 0.5;
-          if (score > bestScore) bestScore = score;
+        if (validFinders >= 2) {
+          return true;
         }
       }
     }
   }
 
-  return bestScore;
+  return false;
 }
 
 function scanSourceForQr(sourceEl) {
@@ -459,7 +484,7 @@ function scanSourceForQr(sourceEl) {
   base.height = Math.round((base.width / w) * h);
   base.getContext("2d").drawImage(sourceEl, 0, 0, base.width, base.height);
 
-  if (sampleQrZoneScore(base) >= 0.52) {
+  if (detectQrInCanvas(base)) {
     unlockScanAccess();
     return true;
   }
@@ -476,7 +501,7 @@ function scanSourceForQr(sourceEl) {
     nctx.drawImage(curr, -curr.width / 2, -curr.height / 2);
     curr = next;
 
-    if (sampleQrZoneScore(curr) >= 0.52) {
+    if (detectQrInCanvas(curr)) {
       unlockScanAccess();
       return true;
     }
@@ -485,7 +510,7 @@ function scanSourceForQr(sourceEl) {
   return false;
 }
 
-// ==================== QR-GATED CAMERA SCANNER ====================
+// ==================== CAMERA SCANNER ====================
 function stopQrAutoLoop() {
   if (qrScanRafId) {
     cancelAnimationFrame(qrScanRafId);
@@ -499,9 +524,9 @@ function startQrAutoLoop() {
   const tick = (now) => {
     const video = document.getElementById("qrVideoEl");
     if (!video || !qrStream) return;
-    if (now - lastCheck >= 350 && video.readyState >= 2) {
+    if (now - lastCheck >= 300 && video.readyState >= 2) {
       lastCheck = now;
-      if (scanSourceForQr(video)) {
+      if (!isQrScanUnlocked && scanSourceForQr(video)) {
         syncQrUnlockUi();
       }
     }
@@ -541,8 +566,10 @@ function attemptQrGatedCapture() {
     return showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
   }
 
-  // Check QR right on tap; unlocks immediately if recognized
-  scanSourceForQr(video);
+  // If not yet unlocked, try scanning the current frame right now
+  if (!isQrScanUnlocked) {
+    scanSourceForQr(video);
+  }
 
   if (!isQrScanUnlocked) {
     closeQrCamera();
@@ -556,7 +583,7 @@ function attemptQrGatedCapture() {
 
   const dataUrl = compressCanvasToJpeg(snapCanvas);
   attachedSheets.push({
-    name: `QR_Verified_Sheet_${attachedSheets.length + 1}.jpg`,
+    name: `Paper_Sheet_${attachedSheets.length + 1}.jpg`,
     base64: dataUrl.split(",")[1],
     mimeType: "image/jpeg",
     preview: dataUrl,
@@ -566,7 +593,18 @@ function attemptQrGatedCapture() {
   closeQrCamera();
 }
 
-// ==================== FILE UPLOAD & FAST COMPRESSION ====================
+// ==================== FILE UPLOAD (UNLOCKED FOR ALL PAPERS AFTER QR SCAN) ====================
+function handleUploadBoxClick() {
+  if (!isQrScanUnlocked) {
+    return showCustomPopup(
+      GENUINE_SHEET_MSG,
+      "Scan the QR code first to unlock scanning and sheet uploads for all papers.",
+      true
+    );
+  }
+  document.getElementById("sheetFileInput").click();
+}
+
 function compressCanvasToJpeg(src) {
   const maxDim = 1200;
   let w = src.width || src.videoWidth;
@@ -587,6 +625,28 @@ function handleSheetFiles(e) {
 }
 
 async function processSheetFiles(files) {
+  if (!isQrScanUnlocked) {
+    for (const file of files) {
+      if (file.type.startsWith("image/")) {
+        const img = new Image();
+        img.onload = () => {
+          if (scanSourceForQr(img)) {
+            const url = compressCanvasToJpeg(img);
+            attachedSheets.push({ name: file.name, base64: url.split(",")[1], mimeType: "image/jpeg", preview: url });
+            renderAttachedSheets();
+          } else {
+            showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
+          }
+        };
+        img.src = URL.createObjectURL(file);
+      } else {
+        showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
+      }
+    }
+    return;
+  }
+
+  // Already QR-unlocked: attach sheets for all papers directly
   for (const file of files) {
     if (file.type === "application/pdf") {
       const buf = await file.arrayBuffer();
@@ -598,13 +658,6 @@ async function processSheetFiles(files) {
         c.width = vp.width;
         c.height = vp.height;
         await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-
-        scanSourceForQr(c);
-        if (!isQrScanUnlocked) {
-          showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
-          continue;
-        }
-
         const url = compressCanvasToJpeg(c);
         attachedSheets.push({ name: `${file.name} P${p}`, base64: url.split(",")[1], mimeType: "image/jpeg", preview: url });
       }
@@ -612,11 +665,6 @@ async function processSheetFiles(files) {
     } else if (file.type.startsWith("image/")) {
       const img = new Image();
       img.onload = () => {
-        scanSourceForQr(img);
-        if (!isQrScanUnlocked) {
-          return showCustomPopup(GENUINE_SHEET_MSG, GENUINE_SHEET_MSG, true);
-        }
-
         const url = compressCanvasToJpeg(img);
         attachedSheets.push({ name: file.name, base64: url.split(",")[1], mimeType: "image/jpeg", preview: url });
         renderAttachedSheets();
@@ -650,7 +698,7 @@ function clearAttachedSheets() {
   renderAttachedSheets();
 }
 
-// ==================== EVALUATION (REJECTS IF TOP-RIGHT VWE SIGN MISSING) ====================
+// ==================== EVALUATION ====================
 async function startEvaluation() {
   if (!activeSession || !activeSession.productKey) {
     return showCustomPopup("Sign In Required", "Sign in with a valid key before evaluating.", true);
@@ -680,17 +728,9 @@ async function startEvaluation() {
   }, 100);
 
   const systemPrompt = `You are VWE Evaluator™, a CBSE Class 10 Board Examiner.
-STEP 1 — MANDATORY TOP-RIGHT VWE SIGN VERIFICATION:
-Inspect the TOP-RIGHT header region of the uploaded answer sheet image(s).
-The sheet MUST display the "VWE" mark/sign in the top-right header area (as seen in the VWE board sheet).
-If the top-right "VWE" sign is NOT present or clearly missing, set "topRightVweDetected": false and do NOT award marks.
-
-STEP 2 — EVALUATION:
-If "topRightVweDetected" is true, evaluate against CBSE step-marking rules for ${subject} (${paper}) in ${mode.toUpperCase()} mode.
+Evaluate the student's answer sheet against CBSE step-marking rules for ${subject} (${paper}) in ${mode.toUpperCase()} mode.
 Return ONLY valid JSON:
 {
-  "topRightVweDetected": Boolean,
-  "rejectionReason": "String",
   "transcription": "String",
   "marksAwarded": Number,
   "maxMarks": Number,
@@ -725,17 +765,6 @@ Return ONLY valid JSON:
     if (raw.error) throw new Error(raw.error.message);
 
     const parsed = JSON.parse(raw.candidates[0].content.parts[0].text);
-
-    if (!parsed.topRightVweDetected) {
-      document.getElementById("reportLoadingState").classList.add("hidden");
-      document.getElementById("reportEmptyState").classList.remove("hidden");
-      return showCustomPopup(
-        GENUINE_SHEET_MSG,
-        parsed.rejectionReason || GENUINE_SHEET_MSG,
-        true
-      );
-    }
-
     const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
     renderEvaluationReport(parsed, subject, elapsed);
 
