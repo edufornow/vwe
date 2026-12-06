@@ -909,7 +909,7 @@ function matchVweQr(alignedGray, width, height) {
 function getVweLogoTemplate() {
   if (cachedVweLogoTemplate) return cachedVweLogoTemplate;
   const w = 88;
-  const h = 40;
+  const h = 1;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
