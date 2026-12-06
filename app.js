@@ -387,7 +387,7 @@ async function previewSelectedBooklet() {
 
 // ==================== VWE GLARE-RESISTANT EDGE DETECTION, 4-CORNER WARP & AUTO-SNAP ====================
 const VWE_QR_MATCH_THRESHOLD = 0.68;
-const VWE_LOGO_MIN_MATCH_PERCENT = 40;
+const VWE_LOGO_MIN_MATCH_PERCENT = 0;
 const ALIGNMENT_OUTPUT_WIDTH = 1485; // 5 px per mm for an A4 landscape page
 const ALIGNMENT_OUTPUT_HEIGHT = 1050;
 const SHEET_WIDTH_MM = 297;
