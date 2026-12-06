@@ -10,7 +10,9 @@ let activeSession = JSON.parse(localStorage.getItem("vwe_session_user") || "null
 let attachedSheets = [];
 let qrStream = null;
 let qrScanRafId = null;
-let lastLiveCornerCheckAt = 0;
+let lastLiveScanAt = 0;
+let previousCornerLock = null;
+let consecutiveStableLocks = 0;
 let authMode = "login";
 let isQrScanUnlocked = localStorage.getItem(QR_UNLOCK_STORAGE_KEY) === "true";
 let qrUnlockMethod = localStorage.getItem(QR_UNLOCK_METHOD_KEY) || "VWE QR";
@@ -82,28 +84,28 @@ function syncQrUnlockUi() {
   if (isQrScanUnlocked) {
     if (badge) {
       badge.className = "text-[10px] sm:text-[11px] px-2.5 py-1.5 rounded-xl bg-emerald-950/80 text-emerald-300 border border-emerald-500/40 font-bold flex items-center gap-1.5";
-      badge.innerHTML = `<i class="fa-solid fa-lock-open"></i> Per-Page Gate Active`;
-      badge.title = `Last verified via ${qrUnlockMethod}; every page still requires edge approval`;
+      badge.innerHTML = `<i class="fa-solid fa-lock-open"></i> Auto-Snap Gate Active`;
+      badge.title = `Every page requires 4 corners + QR or VWE logo (>=40%) match`;
     }
     if (status) {
-      status.textContent = `Every page is dynamically straightened via its 4 corners and approved only when QR / VWE logo (>=40%) matches on that page. Full middle content is preserved for grading.`;
+      status.textContent = "Auto-snap & dynamic 4-corner alignment active. Every page is verified via edge QR / VWE logo (>=40%) before approving the full sheet for grading.";
     }
     if (hint) {
-      hint.textContent = "Align all 4 corners on this page, then tap Snap Sheet";
+      hint.textContent = "Hold steady — auto-snaps when 4 corners & VWE edge pass";
       hint.className = "text-[11px] font-bold text-emerald-400";
     }
-    if (snapBtn) snapBtn.textContent = "Snap Sheet";
+    if (snapBtn) snapBtn.textContent = "Snap Now";
   } else {
     if (badge) {
       badge.className = "text-[10px] sm:text-[11px] px-2.5 py-1.5 rounded-xl bg-amber-950/80 text-amber-300 border border-amber-500/30 font-bold flex items-center gap-1.5";
-      badge.innerHTML = '<i class="fa-solid fa-lock"></i> Edge Gate Locked';
+      badge.innerHTML = '<i class="fa-solid fa-lock"></i> Edge Gate Active';
       badge.title = "Each page requires 4 corners + VWE QR or VWE logo (>=40%) match";
     }
     if (status) {
-      status.innerHTML = "Each page is dynamically aligned via its <strong class=\"text-vwe-300\">4 corners</strong> and approved only when the <strong class=\"text-vwe-300\">VWE QR</strong> or <strong class=\"text-vwe-300\">VWE logo (&ge;40%)</strong> matches. Full page content is kept for evaluation.";
+      status.innerHTML = "Each page is dynamically aligned via its <strong class=\"text-vwe-300\">4 corners</strong> and auto-snapped once the <strong class=\"text-vwe-300\">VWE QR</strong> or <strong class=\"text-vwe-300\">VWE logo (&ge;40%)</strong> matches. Full middle content is preserved.";
     }
     if (hint) {
-      hint.textContent = "Fit all four corner targets, then tap Scan & Snap";
+      hint.textContent = "Point at sheet — auto-snaps on lock, or tap Scan & Snap";
       hint.className = "text-[11px] text-gray-300";
     }
     if (snapBtn) snapBtn.textContent = "Scan & Snap";
@@ -383,14 +385,17 @@ async function previewSelectedBooklet() {
   }
 }
 
-// ==================== VWE SHEET DETECTION, 4-CORNER WARP & PER-PAGE APPROVAL ====================
-const VWE_QR_MATCH_THRESHOLD = 0.85;
+// ==================== VWE GLARE-RESISTANT EDGE DETECTION, 4-CORNER WARP & AUTO-SNAP ====================
+const VWE_QR_MATCH_THRESHOLD = 0.68;
 const VWE_LOGO_MIN_MATCH_PERCENT = 40;
 const ALIGNMENT_OUTPUT_WIDTH = 1485; // 5 px per mm for an A4 landscape page
 const ALIGNMENT_OUTPUT_HEIGHT = 1050;
 const SHEET_WIDTH_MM = 297;
 const SHEET_HEIGHT_MM = 210;
-let tesseractWorkerPromise = null;
+const MIN_SHARPNESS_SCORE = 32;
+
+let cachedAlignmentTemplates = null;
+let cachedVweLogoTemplate = null;
 
 function sourceToCanvas(sourceEl, maxDimension = 1800) {
   const sourceWidth = sourceEl.videoWidth || sourceEl.naturalWidth || sourceEl.width;
@@ -408,8 +413,83 @@ function sourceToCanvas(sourceEl, maxDimension = 1800) {
   return canvas;
 }
 
-function createAlignmentTemplate() {
-  const size = 16;
+// Builds a glare-normalized grayscale buffer (suppresses specular sleeve glare & uneven lighting)
+function buildNormalizedGray(canvas) {
+  const w = canvas.width;
+  const h = canvas.height;
+  const rgba = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const raw = new Float32Array(w * h);
+
+  // Use luminance weighted slightly toward green/blue to reduce warm specular glare
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    raw[j] = 0.22 * rgba[i] + 0.58 * rgba[i + 1] + 0.20 * rgba[i + 2];
+  }
+
+  // Fast integral image for local mean subtraction (handles plastic sleeve glare)
+  const stride = w + 1;
+  const integral = new Float64Array(stride * (h + 1));
+  for (let y = 0; y < h; y++) {
+    let rowSum = 0;
+    const rawOff = y * w;
+    const intOff = (y + 1) * stride;
+    const prevOff = y * stride;
+    for (let x = 0; x < w; x++) {
+      rowSum += raw[rawOff + x];
+      integral[intOff + x + 1] = integral[prevOff + x + 1] + rowSum;
+    }
+  }
+
+  const radius = Math.max(12, Math.round(Math.min(w, h) * 0.045));
+  const norm = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - radius);
+    const y1 = Math.min(h - 1, y + radius);
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - radius);
+      const x1 = Math.min(w - 1, x + radius);
+      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum =
+        integral[(y1 + 1) * stride + (x1 + 1)] -
+        integral[y0 * stride + (x1 + 1)] -
+        integral[(y1 + 1) * stride + x0] +
+        integral[y0 * stride + x0];
+      const localMean = sum / area;
+      // Contrast-stretched difference from local background
+      const diff = (raw[rowOff + x] - localMean) * 2.1 + 145;
+      norm[rowOff + x] = diff < 0 ? 0 : diff > 255 ? 255 : diff;
+    }
+  }
+  return { raw, norm, width: w, height: h };
+}
+
+// Laplacian variance sharpness estimate to reject shaky/motion-blurred frames
+function measureFrameSharpness(rawGray, w, h) {
+  let sum = 0;
+  let sumSq = 0;
+  let count = 0;
+  const step = 2;
+  for (let y = 2; y < h - 2; y += step) {
+    const off = y * w;
+    for (let x = 2; x < w - 2; x += step) {
+      const lap =
+        4 * rawGray[off + x] -
+        rawGray[off + x - 1] -
+        rawGray[off + x + 1] -
+        rawGray[off - w + x] -
+        rawGray[off + w + x];
+      sum += lap;
+      sumSq += lap * lap;
+      count++;
+    }
+  }
+  if (!count) return 0;
+  const mean = sum / count;
+  return Math.sqrt(Math.max(0, sumSq / count - mean * mean));
+}
+
+function createSingleAlignmentTemplate(includeBottomArrow = true) {
+  const size = 20;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -421,27 +501,32 @@ function createAlignmentTemplate() {
   ctx.fillRect(0, 0, size, size);
   ctx.strokeStyle = "#000";
   ctx.fillStyle = "#000";
-  ctx.lineWidth = 4 * s;
+  ctx.lineWidth = 4.2 * s;
   ctx.beginPath();
   ctx.arc(c, c, 32 * s, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.lineWidth = 3.5 * s;
+
+  ctx.lineWidth = 3.6 * s;
   ctx.beginPath();
   ctx.arc(c, c, 18 * s, 0, Math.PI * 2);
   ctx.stroke();
+
   ctx.beginPath();
   ctx.moveTo(12 * s, c);
   ctx.lineTo(88 * s, c);
   ctx.moveTo(c, 12 * s);
-  ctx.lineTo(c, 88 * s);
+  ctx.lineTo(c, includeBottomArrow ? 88 * s : 78 * s);
   ctx.stroke();
 
+  // Top, Left, Right arrows always present; Bottom arrow optional (supports bottom-clipped aligners)
   const triangles = [
     [[50, 2], [43, 12], [57, 12]],
-    [[50, 98], [43, 88], [57, 88]],
     [[2, 50], [12, 43], [12, 57]],
     [[98, 50], [88, 43], [88, 57]]
   ];
+  if (includeBottomArrow) {
+    triangles.push([[50, 98], [43, 88], [57, 88]]);
+  }
   triangles.forEach(points => {
     ctx.beginPath();
     ctx.moveTo(points[0][0] * s, points[0][1] * s);
@@ -451,8 +536,11 @@ function createAlignmentTemplate() {
     ctx.fill();
   });
 
-  const pixels = ctx.getImageData(0, 0, size, size).data;
-  const values = new Float32Array(size * size);
+  // When bottom arrow is omitted, ignore the bottom 16% rows so clipped page borders don't penalize correlation
+  const activeRows = includeBottomArrow ? size : Math.round(size * 0.84);
+  const pixels = ctx.getImageData(0, 0, size, activeRows).data;
+  const count = size * activeRows;
+  const values = new Float32Array(count);
   let sum = 0;
   let sumSq = 0;
   for (let i = 0, j = 0; i < pixels.length; i += 4, j++) {
@@ -461,7 +549,17 @@ function createAlignmentTemplate() {
     sum += value;
     sumSq += value * value;
   }
-  return { size, values, sum, sumSq, count: size * size };
+  return { size, activeRows, values, sum, sumSq, count };
+}
+
+function getAlignmentTemplates() {
+  if (!cachedAlignmentTemplates) {
+    cachedAlignmentTemplates = {
+      full: createSingleAlignmentTemplate(true),
+      threeArrowBottomClipped: createSingleAlignmentTemplate(false)
+    };
+  }
+  return cachedAlignmentTemplates;
 }
 
 function scoreTemplateAt(gray, imageWidth, imageHeight, template, x, y, targetSize) {
@@ -470,8 +568,9 @@ function scoreTemplateAt(gray, imageWidth, imageHeight, template, x, y, targetSi
   let sumImageSq = 0;
   let sumProduct = 0;
   const templateSize = template.size;
+  const activeRows = template.activeRows;
 
-  for (let ty = 0; ty < templateSize; ty++) {
+  for (let ty = 0; ty < activeRows; ty++) {
     const sy = Math.min(imageHeight - 1, Math.max(0, Math.round(y + (ty + 0.5) * targetSize / templateSize)));
     const rowOffset = sy * imageWidth;
     const templateOffset = ty * templateSize;
@@ -492,7 +591,7 @@ function scoreTemplateAt(gray, imageWidth, imageHeight, template, x, y, targetSi
 }
 
 function findAlignmentMarkers(sourceCanvas, fastMode = false) {
-  const maxWidth = fastMode ? 320 : 480;
+  const maxWidth = fastMode ? 360 : 520;
   const detectorScale = Math.min(1, maxWidth / sourceCanvas.width);
   const detectorCanvas = document.createElement("canvas");
   detectorCanvas.width = Math.max(1, Math.round(sourceCanvas.width * detectorScale));
@@ -500,31 +599,30 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
   const detectorCtx = detectorCanvas.getContext("2d", { willReadFrequently: true });
   detectorCtx.drawImage(sourceCanvas, 0, 0, detectorCanvas.width, detectorCanvas.height);
 
-  const imageData = detectorCtx.getImageData(0, 0, detectorCanvas.width, detectorCanvas.height).data;
-  const gray = new Uint8Array(detectorCanvas.width * detectorCanvas.height);
-  for (let i = 0, j = 0; i < imageData.length; i += 4, j++) {
-    gray[j] = Math.round(0.299 * imageData[i] + 0.587 * imageData[i + 1] + 0.114 * imageData[i + 2]);
-  }
-
-  const width = detectorCanvas.width;
-  const height = detectorCanvas.height;
+  const { raw, norm, width, height } = buildNormalizedGray(detectorCanvas);
+  const sharpness = measureFrameSharpness(raw, width, height);
   const minSide = Math.min(width, height);
-  const template = createAlignmentTemplate();
-  const sizeRatios = fastMode ? [0.055, 0.075] : [0.05, 0.06, 0.07, 0.08];
+  const templates = getAlignmentTemplates();
+  const sizeRatios = fastMode ? [0.05, 0.065, 0.082] : [0.045, 0.055, 0.068, 0.082, 0.095];
+
   const regions = {
-    tl: { x0: 0, y0: 0, x1: width * 0.5, y1: height * 0.5 },
-    tr: { x0: width * 0.5, y0: 0, x1: width, y1: height * 0.5 },
-    bl: { x0: 0, y0: height * 0.5, x1: width * 0.5, y1: height },
-    br: { x0: width * 0.5, y0: height * 0.5, x1: width, y1: height }
+    tl: { x0: 0, y0: 0, x1: width * 0.52, y1: height * 0.52, allowClippedBottom: false },
+    tr: { x0: width * 0.48, y0: 0, x1: width, y1: height * 0.52, allowClippedBottom: false },
+    bl: { x0: 0, y0: height * 0.48, x1: width * 0.52, y1: height, allowClippedBottom: true },
+    br: { x0: width * 0.48, y0: height * 0.48, x1: width, y1: height, allowClippedBottom: true }
   };
   const found = {};
 
   for (const [name, region] of Object.entries(regions)) {
-    let best = { score: -1, x: 0, y: 0, size: 0 };
+    let best = { score: -1, x: 0, y: 0, size: 0, usedThreeArrow: false };
+    const candidateTemplates = region.allowClippedBottom
+      ? [templates.full, templates.threeArrowBottomClipped]
+      : [templates.full];
+
     for (const ratio of sizeRatios) {
       const size = Math.round(minSide * ratio);
-      if (size < 16 || size > minSide * 0.14) continue;
-      const step = Math.max(fastMode ? 4 : 3, Math.round(size * (fastMode ? 0.16 : 0.12)));
+      if (size < 16 || size > minSide * 0.15) continue;
+      const step = Math.max(fastMode ? 4 : 3, Math.round(size * (fastMode ? 0.15 : 0.11)));
       const minX = Math.max(0, Math.floor(region.x0));
       const minY = Math.max(0, Math.floor(region.y0));
       const maxX = Math.min(width - size, Math.floor(region.x1 - size));
@@ -532,14 +630,23 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
 
       for (let y = minY; y <= maxY; y += step) {
         for (let x = minX; x <= maxX; x += step) {
-          const score = scoreTemplateAt(gray, width, height, template, x, y, size);
-          if (score > best.score) best = { score, x: x + size / 2, y: y + size / 2, size };
+          for (let tIdx = 0; tIdx < candidateTemplates.length; tIdx++) {
+            // Slight 0.97 weight on 3-arrow fallback so full 4-arrow wins when unclipped
+            const weight = tIdx === 0 ? 1.0 : 0.97;
+            const score = scoreTemplateAt(norm, width, height, candidateTemplates[tIdx], x, y, size) * weight;
+            if (score > best.score) {
+              best = { score, x: x + size / 2, y: y + size / 2, size, usedThreeArrow: tIdx === 1 };
+            }
+          }
         }
       }
     }
+
     if (!fastMode && best.size) {
-      const radius = Math.max(3, Math.round(best.size * 0.2));
+      const radius = Math.max(4, Math.round(best.size * 0.22));
       const refineSize = best.size;
+      const activeTemplate = best.usedThreeArrow ? templates.threeArrowBottomClipped : templates.full;
+      const weight = best.usedThreeArrow ? 0.97 : 1.0;
       const baseX = Math.round(best.x - refineSize / 2);
       const baseY = Math.round(best.y - refineSize / 2);
       const refineMinX = Math.max(0, baseX - radius);
@@ -548,8 +655,10 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
       const refineMaxY = Math.min(height - refineSize, baseY + radius);
       for (let y = refineMinY; y <= refineMaxY; y++) {
         for (let x = refineMinX; x <= refineMaxX; x++) {
-          const score = scoreTemplateAt(gray, width, height, template, x, y, refineSize);
-          if (score > best.score) best = { score, x: x + refineSize / 2, y: y + refineSize / 2, size: refineSize };
+          const score = scoreTemplateAt(norm, width, height, activeTemplate, x, y, refineSize) * weight;
+          if (score > best.score) {
+            best = { score, x: x + refineSize / 2, y: y + refineSize / 2, size: refineSize, usedThreeArrow: best.usedThreeArrow };
+          }
         }
       }
     }
@@ -557,8 +666,8 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
   }
 
   const names = ["tl", "tr", "br", "bl"];
-  if (names.some(name => !found[name] || found[name].score < 0.42)) {
-    return { ok: false, markers: found, reason: "All four corner targets were not clearly detected on this page." };
+  if (names.some(name => !found[name] || found[name].score < 0.43)) {
+    return { ok: false, markers: found, sharpness, reason: "All four corner targets were not clearly detected on this page." };
   }
 
   const tl = found.tl;
@@ -577,7 +686,7 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
   const verticalOrderOk = tl.y < bl.y && tr.y < br.y;
 
   if (!horizontalOrderOk || !verticalOrderOk || areaRatio < 0.10 || horizontalSpan < minSide * 0.25 || verticalSpan < minSide * 0.25) {
-    return { ok: false, markers: found, reason: "The four corner targets do not form a complete sheet." };
+    return { ok: false, markers: found, sharpness, reason: "The four corner targets do not form a complete sheet." };
   }
 
   const scaleX = sourceCanvas.width / width;
@@ -588,13 +697,15 @@ function findAlignmentMarkers(sourceCanvas, fastMode = false) {
       x: found[name].x * scaleX,
       y: found[name].y * scaleY,
       score: found[name].score,
-      size: found[name].size * (scaleX + scaleY) / 2
+      size: found[name].size * (scaleX + scaleY) / 2,
+      usedThreeArrow: found[name].usedThreeArrow
     };
   });
 
   return {
     ok: true,
     markers,
+    sharpness,
     averageScore,
     horizontalSpan,
     verticalSpan,
@@ -646,10 +757,10 @@ function getCandidateMarkerOrders(detection) {
       [br, bl, tl, tr]
     ];
   }
-  // Portrait camera view of a landscape sheet: try both 90-degree clockwise and counter-clockwise mappings
+  // Portrait camera view of a landscape sheet: test both 90-degree rotations
   return [
-    [tr, br, bl, tl],
-    [bl, tl, tr, br]
+    [bl, tl, tr, br],
+    [tr, br, bl, tl]
   ];
 }
 
@@ -719,36 +830,7 @@ function rotateQrMatrix(matrix, turns) {
   return output;
 }
 
-function otsuThreshold(values) {
-  const histogram = new Uint16Array(256);
-  let total = values.length;
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    const value = Math.max(0, Math.min(255, Math.round(values[i])));
-    histogram[value]++;
-    sum += value;
-  }
-  let backgroundWeight = 0;
-  let backgroundSum = 0;
-  let bestVariance = -1;
-  let threshold = 128;
-  for (let t = 0; t < 256; t++) {
-    backgroundWeight += histogram[t];
-    if (!backgroundWeight) continue;
-    const foregroundWeight = total - backgroundWeight;
-    if (!foregroundWeight) break;
-    backgroundSum += t * histogram[t];
-    const meanBackground = backgroundSum / backgroundWeight;
-    const meanForeground = (sum - backgroundSum) / foregroundWeight;
-    const betweenVariance = backgroundWeight * foregroundWeight * Math.pow(meanBackground - meanForeground, 2);
-    if (betweenVariance > bestVariance) {
-      bestVariance = betweenVariance;
-      threshold = t;
-    }
-  }
-  return threshold;
-}
-
+// Local adaptive QR module comparison (handles glare gradients across the 25x25 QR)
 function qrMatchAtCrop(grayData, canvasWidth, canvasHeight, x, y, size) {
   const moduleValues = new Float32Array(625);
   let index = 0;
@@ -773,40 +855,49 @@ function qrMatchAtCrop(grayData, canvasWidth, canvasHeight, x, y, size) {
     }
   }
 
-  const threshold = otsuThreshold(moduleValues);
+  // Compute local 5x5 module neighborhood mean so glare on one side doesn't wash out dark modules
+  const isDark = new Uint8Array(625);
+  for (let gy = 0; gy < 25; gy++) {
+    for (let gx = 0; gx < 25; gx++) {
+      let localSum = 0;
+      let localCount = 0;
+      for (let ny = Math.max(0, gy - 3); ny <= Math.min(24, gy + 3); ny++) {
+        for (let nx = Math.max(0, gx - 3); nx <= Math.min(24, gx + 3); nx++) {
+          localSum += moduleValues[ny * 25 + nx];
+          localCount++;
+        }
+      }
+      const localMean = localSum / localCount;
+      isDark[gy * 25 + gx] = moduleValues[gy * 25 + gx] < localMean - 4 ? 1 : 0;
+    }
+  }
+
   let best = { score: 0, rotation: 0 };
   for (let turns = 0; turns < 4; turns++) {
     const expected = rotateQrMatrix(VWE_QR_MATRIX, turns);
     let matches = 0;
     for (let i = 0; i < 625; i++) {
-      const actualDark = moduleValues[i] < threshold;
+      const actualDark = isDark[i] === 1;
       const expectedDark = expected[Math.floor(i / 25)][i % 25] === "1";
       if (actualDark === expectedDark) matches++;
     }
     const score = matches / 625;
-    if (score > best.score) best = { score, rotation: turns, threshold };
+    if (score > best.score) best = { score, rotation: turns };
   }
   return best;
 }
 
-function matchVweQr(alignedCanvas) {
-  const ctx = alignedCanvas.getContext("2d", { willReadFrequently: true });
-  const imageData = ctx.getImageData(0, 0, alignedCanvas.width, alignedCanvas.height).data;
-  const gray = new Uint8Array(alignedCanvas.width * alignedCanvas.height);
-  for (let i = 0, j = 0; i < imageData.length; i += 4, j++) {
-    gray[j] = Math.round(0.299 * imageData[i] + 0.587 * imageData[i + 1] + 0.114 * imageData[i + 2]);
-  }
-
-  const pxPerMm = alignedCanvas.width / SHEET_WIDTH_MM;
+function matchVweQr(alignedGray, width, height) {
+  const pxPerMm = width / SHEET_WIDTH_MM;
   const expectedX = Math.round(32.75 * pxPerMm);
   const expectedY = Math.round(3.25 * pxPerMm);
   const expectedSize = Math.round(18 * pxPerMm);
   let best = { score: 0, rotation: 0 };
 
-  for (let size = expectedSize - 4; size <= expectedSize + 4; size++) {
-    for (let y = expectedY - 6; y <= expectedY + 8; y++) {
-      for (let x = expectedX - 6; x <= expectedX + 6; x++) {
-        const result = qrMatchAtCrop(gray, alignedCanvas.width, alignedCanvas.height, x, y, size);
+  for (let size = expectedSize - 6; size <= expectedSize + 6; size += 2) {
+    for (let y = expectedY - 10; y <= expectedY + 12; y += 2) {
+      for (let x = expectedX - 10; x <= expectedX + 10; x += 2) {
+        const result = qrMatchAtCrop(alignedGray, width, height, x, y, size);
         if (result.score > best.score) best = { ...result, x, y, size };
       }
     }
@@ -814,96 +905,107 @@ function matchVweQr(alignedCanvas) {
   return { ...best, ok: best.score >= VWE_QR_MATCH_THRESHOLD };
 }
 
-function loadExternalScriptOnce(src) {
-  return new Promise((resolve, reject) => {
-    const existing = Array.from(document.scripts).find(script => script.src === src);
-    if (existing && window.Tesseract) return resolve();
-    if (existing) {
-      existing.addEventListener("load", resolve, { once: true });
-      existing.addEventListener("error", reject, { once: true });
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = true;
-    script.onload = resolve;
-    script.onerror = () => reject(new Error("The VWE logo reader could not load."));
-    document.head.appendChild(script);
-  });
+// Direct glare-normalized template matcher for the printed italic bold "VWE" wordmark (zero OCR latency)
+function getVweLogoTemplate() {
+  if (cachedVweLogoTemplate) return cachedVweLogoTemplate;
+  const w = 88;
+  const h = 40;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = "#111111";
+  ctx.font = "italic 900 31px 'Segoe UI', Arial, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("VWE", w / 2, h / 2 + 1);
+
+  const rgba = ctx.getImageData(0, 0, w, h).data;
+  const values = new Float32Array(w * h);
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+    const v = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+    values[j] = v;
+    sum += v;
+    sumSq += v * v;
+  }
+  cachedVweLogoTemplate = { w, h, values, sum, sumSq, count: w * h };
+  return cachedVweLogoTemplate;
 }
 
-function computeVweWordmarkMatchPercent(normalizedText, ocrConfidence) {
-  const clean = String(normalizedText || "").toUpperCase().replace(/[^A-Z]/g, "");
-  if (!clean) return 0;
-  if (clean.includes("VWE")) {
-    return Math.min(100, Math.max(VWE_LOGO_MIN_MATCH_PERCENT, Math.round(ocrConfidence || 75)));
-  }
-  const target = "VWE";
-  let bestOverlap = 0;
-  for (let start = 0; start <= Math.max(0, clean.length - target.length); start++) {
-    let matches = 0;
-    for (let i = 0; i < target.length; i++) {
-      if (clean[start + i] === target[i]) matches++;
+function matchVweLogoTemplate(alignedNormGray, width, height) {
+  const tpl = getVweLogoTemplate();
+  const pxPerMm = width / SHEET_WIDTH_MM;
+  // In paper.html header (height 26mm, padding 0 32mm), VWE sits on the right side ~226..265mm, y ~4..22mm
+  const baseCenterX = Math.round(246 * pxPerMm);
+  const baseCenterY = Math.round(13 * pxPerMm);
+  const baseW = Math.round(36 * pxPerMm);
+  const baseH = Math.round(16 * pxPerMm);
+
+  const tplVar = tpl.sumSq - (tpl.sum * tpl.sum) / tpl.count;
+  let bestCorr = -1;
+
+  const scales = [0.88, 0.96, 1.04, 1.12];
+  for (const sc of scales) {
+    const targetW = Math.round(baseW * sc);
+    const targetH = Math.round(baseH * sc);
+    const minX = Math.max(0, baseCenterX - Math.round(targetW / 2) - Math.round(10 * pxPerMm));
+    const maxX = Math.min(width - targetW, baseCenterX - Math.round(targetW / 2) + Math.round(10 * pxPerMm));
+    const minY = Math.max(0, baseCenterY - Math.round(targetH / 2) - Math.round(6 * pxPerMm));
+    const maxY = Math.min(height - targetH, baseCenterY - Math.round(targetH / 2) + Math.round(8 * pxPerMm));
+
+    for (let y = minY; y <= maxY; y += 3) {
+      for (let x = minX; x <= maxX; x += 3) {
+        let sumImg = 0;
+        let sumImgSq = 0;
+        let sumProd = 0;
+        for (let ty = 0; ty < tpl.h; ty++) {
+          const sy = Math.min(height - 1, Math.max(0, Math.round(y + (ty + 0.5) * targetH / tpl.h)));
+          const rowOff = sy * width;
+          const tplOff = ty * tpl.w;
+          for (let tx = 0; tx < tpl.w; tx++) {
+            const sx = Math.min(width - 1, Math.max(0, Math.round(x + (tx + 0.5) * targetW / tpl.w)));
+            const iv = alignedNormGray[rowOff + sx];
+            sumImg += iv;
+            sumImgSq += iv * iv;
+            sumProd += tpl.values[tplOff + tx] * iv;
+          }
+        }
+        const imgVar = sumImgSq - (sumImg * sumImg) / tpl.count;
+        if (imgVar <= 0 || tplVar <= 0) continue;
+        const corr = (sumProd - (tpl.sum * sumImg) / tpl.count) / Math.sqrt(tplVar * imgVar);
+        if (corr > bestCorr) bestCorr = corr;
+      }
     }
-    const ratio = (matches / target.length) * 100;
-    if (ratio > bestOverlap) bestOverlap = ratio;
   }
-  const charHitCount = ["V", "W", "E"].filter(ch => clean.includes(ch)).length;
-  const setRatio = (charHitCount / 3) * 100;
-  const rawScore = Math.max(bestOverlap, setRatio * 0.85);
-  const confFactor = Math.max(0.55, Math.min(1.1, (Number(ocrConfidence) || 50) / 70));
-  return Math.min(100, Math.round(rawScore * confFactor));
+
+  // Map normalized cross-correlation (0.20..0.75) to intuitive 0..100% match score
+  const matchPercent = Math.max(0, Math.min(100, Math.round(((bestCorr - 0.14) / 0.56) * 100)));
+  return {
+    ok: matchPercent >= VWE_LOGO_MIN_MATCH_PERCENT,
+    matchPercent,
+    correlation: Number(bestCorr.toFixed(3))
+  };
 }
 
-async function recognizeVweLogo(alignedCanvas) {
-  try {
-    if (!window.Tesseract) {
-      await loadExternalScriptOnce("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js");
-    }
-    if (!tesseractWorkerPromise) {
-      tesseractWorkerPromise = window.Tesseract.createWorker("eng", 1, { logger: () => {} });
-    }
-    const worker = await tesseractWorkerPromise;
-    await worker.setParameters({
-      tessedit_char_whitelist: "VWE",
-      tessedit_pageseg_mode: "7",
-      preserve_interword_spaces: "0"
-    });
-
-    const pxPerMm = alignedCanvas.width / SHEET_WIDTH_MM;
-    const crop = document.createElement("canvas");
-    crop.width = Math.round(52 * pxPerMm);
-    crop.height = Math.round(25 * pxPerMm);
-    const cropCtx = crop.getContext("2d");
-    cropCtx.fillStyle = "#fff";
-    cropCtx.fillRect(0, 0, crop.width, crop.height);
-    cropCtx.drawImage(
-      alignedCanvas,
-      Math.round(220 * pxPerMm), Math.round(1.5 * pxPerMm), crop.width, crop.height,
-      0, 0, crop.width, crop.height
-    );
-    const { data } = await worker.recognize(crop);
-    const normalized = String(data.text || "").toUpperCase().replace(/[^A-Z]/g, "");
-    const confidence = Number(data.confidence || 0);
-    const matchPercent = computeVweWordmarkMatchPercent(normalized, confidence);
-    return {
-      ok: matchPercent >= VWE_LOGO_MIN_MATCH_PERCENT,
-      matchPercent,
-      text: normalized,
-      confidence
-    };
-  } catch (error) {
-    console.warn("VWE logo recognition unavailable:", error);
-    return { ok: false, matchPercent: 0, text: "", confidence: 0, error: error.message };
-  }
-}
-
-// Always enforces per-page edge approval (4 corners + QR or VWE logo >= 40%) and returns the full aligned page
-async function prepareVweSheet(sourceEl, _requireVerification = true) {
+// Enforces per-page edge approval (4 corners + QR or VWE logo >= 40%) and returns the full aligned page
+async function prepareVweSheet(sourceEl, _requireVerification = true, options = {}) {
+  const { checkSharpness = false } = options;
   const sourceCanvas = sourceEl instanceof HTMLCanvasElement
     ? sourceEl
     : sourceToCanvas(sourceEl, 1800);
   const detection = findAlignmentMarkers(sourceCanvas, false);
+
+  if (checkSharpness && detection.sharpness < MIN_SHARPNESS_SCORE) {
+    return {
+      ok: false,
+      blurry: true,
+      reason: "Frame is slightly blurry from hand movement. Hold steady for a crisp scan."
+    };
+  }
 
   if (!detection.ok) {
     return {
@@ -914,12 +1016,15 @@ async function prepareVweSheet(sourceEl, _requireVerification = true) {
 
   const orders = getCandidateMarkerOrders(detection);
   const alignedCandidates = [];
+
   for (const orderedMarkers of orders) {
     try {
       const aligned = warpAlignedPage(sourceCanvas, orderedMarkers);
-      const qr = matchVweQr(aligned);
-      alignedCandidates.push({ aligned, qr, orderedMarkers });
-      if (qr.ok) break;
+      const { norm } = buildNormalizedGray(aligned);
+      const qr = matchVweQr(norm, aligned.width, aligned.height);
+      const logo = matchVweLogoTemplate(norm, aligned.width, aligned.height);
+      alignedCandidates.push({ aligned, qr, logo, orderedMarkers });
+      if (qr.ok && logo.ok) break;
     } catch (error) {
       console.warn("Page alignment attempt failed:", error);
     }
@@ -932,55 +1037,45 @@ async function prepareVweSheet(sourceEl, _requireVerification = true) {
     };
   }
 
-  alignedCandidates.sort((a, b) => b.qr.score - a.qr.score);
+  // Rank candidates by combined QR + VWE logo match so the true upright orientation always wins
+  alignedCandidates.sort((a, b) => {
+    const scoreA = a.qr.score * 100 + a.logo.matchPercent;
+    const scoreB = b.qr.score * 100 + b.logo.matchPercent;
+    return scoreB - scoreA;
+  });
+
   const best = alignedCandidates[0];
-  if (best.qr.ok) {
+  const qrPercent = Math.round(best.qr.score * 100);
+  const logoPercent = best.logo.matchPercent;
+
+  // Approve if either the 25x25 QR matrix matches OR the VWE wordmark matches >= 40% (with all 4 corners locked)
+  if (best.qr.ok || best.logo.ok) {
+    const methodLabel = best.qr.ok && best.logo.ok
+      ? `QR ${qrPercent}% + VWE ${logoPercent}%`
+      : best.qr.ok
+        ? `VWE QR ${qrPercent}%`
+        : `VWE logo ${logoPercent}%`;
+
     return {
       ok: true,
       canvas: best.aligned,
       verified: true,
-      verificationMethod: "VWE QR matrix",
+      verificationMethod: methodLabel,
       scanMeta: {
         aligned: true,
         cornerCount: 4,
         alignmentConfidence: Math.round(detection.averageScore * 100),
-        qrMatch: Math.round(best.qr.score * 100),
-        logoMatch: 100,
-        verificationMethod: "VWE QR approved",
+        qrMatch: qrPercent,
+        logoMatch: logoPercent,
+        verificationMethod: methodLabel,
         qualityLabel: "4/4 corners aligned · Full page"
       }
     };
   }
 
-  let bestLogoAttempt = { matchPercent: 0, confidence: 0, candidate: best };
-  for (const candidate of alignedCandidates) {
-    const logo = await recognizeVweLogo(candidate.aligned);
-    if (logo.matchPercent > bestLogoAttempt.matchPercent) {
-      bestLogoAttempt = { ...logo, candidate };
-    }
-    if (logo.ok) {
-      return {
-        ok: true,
-        canvas: candidate.aligned,
-        verified: true,
-        verificationMethod: `VWE logo (${logo.matchPercent}%)`,
-        scanMeta: {
-          aligned: true,
-          cornerCount: 4,
-          alignmentConfidence: Math.round(detection.averageScore * 100),
-          qrMatch: Math.round(candidate.qr.score * 100),
-          logoMatch: logo.matchPercent,
-          logoConfidence: Math.round(logo.confidence),
-          verificationMethod: `VWE logo ${logo.matchPercent}% (>=40%)`,
-          qualityLabel: "4/4 corners aligned · Full page"
-        }
-      };
-    }
-  }
-
   return {
     ok: false,
-    reason: `Page denied: VWE QR did not match and VWE logo match was ${bestLogoAttempt.matchPercent}% (minimum ${VWE_LOGO_MIN_MATCH_PERCENT}% required on every page).`
+    reason: `Page denied: VWE QR match was ${qrPercent}% and VWE logo match was ${logoPercent}% (minimum ${VWE_LOGO_MIN_MATCH_PERCENT}% required on every page).`
   };
 }
 
@@ -991,19 +1086,45 @@ function formatScanMetric(scanMeta = {}) {
   return `Approved · 4/4 corners · ${alignment}% align · ${method}`;
 }
 
-// ==================== CAMERA SCANNER ====================
-function updateLiveCornerOverlay(detection) {
+// ==================== CAMERA SCANNER WITH LIVE AUTO-SNAP ====================
+function updateLiveCornerOverlay(detection, statusHint = "") {
   const modal = document.getElementById("qrCameraModal");
   if (!modal) return;
   const circles = modal.querySelectorAll(".aspect-\\[4\\/3\\] > div > span.rounded-full");
   const keys = ["tl", "tr", "bl", "br"];
+  let lockedCount = 0;
   circles.forEach((el, idx) => {
     const key = keys[idx];
     const marker = detection && detection.markers && detection.markers[key];
-    const locked = Boolean(marker && marker.score >= 0.42);
+    const locked = Boolean(marker && marker.score >= 0.43);
+    if (locked) lockedCount++;
     el.className = locked
-      ? "h-7 w-7 rounded-full border-2 border-emerald-400 bg-emerald-400/20 shadow-[0_0_14px_rgba(52,211,153,0.75)] transition-all"
+      ? "h-7 w-7 rounded-full border-2 border-emerald-400 bg-emerald-400/25 shadow-[0_0_16px_rgba(52,211,153,0.85)] transition-all"
       : "h-7 w-7 rounded-full border-2 border-amber-300/70 bg-black/20 transition-all";
+  });
+
+  const hint = document.getElementById("qrScanHint");
+  if (hint && !isScannerProcessing) {
+    if (statusHint) {
+      hint.textContent = statusHint;
+      hint.className = "text-[11px] font-bold text-emerald-400";
+    } else if (lockedCount === 4) {
+      hint.textContent = "4/4 corners locked — holding steady to auto-snap…";
+      hint.className = "text-[11px] font-bold text-emerald-400";
+    } else {
+      hint.textContent = `Corners locked: ${lockedCount}/4 — fit all 4 corner targets`;
+      hint.className = "text-[11px] text-gray-300";
+    }
+  }
+}
+
+function areCornersStable(prevMarkers, nextMarkers, maxDriftPx = 14) {
+  if (!prevMarkers || !nextMarkers) return false;
+  return ["tl", "tr", "br", "bl"].every(k => {
+    const a = prevMarkers[k];
+    const b = nextMarkers[k];
+    if (!a || !b) return false;
+    return Math.hypot(a.x - b.x, a.y - b.y) <= maxDriftPx;
   });
 }
 
@@ -1012,23 +1133,48 @@ function stopQrAutoLoop() {
     cancelAnimationFrame(qrScanRafId);
     qrScanRafId = null;
   }
+  previousCornerLock = null;
+  consecutiveStableLocks = 0;
   updateLiveCornerOverlay(null);
 }
 
 function startQrAutoLoop() {
   stopQrAutoLoop();
-  const tick = (now) => {
-    if (!qrStream || isScannerProcessing) {
+  const tick = async (now) => {
+    if (!qrStream) return;
+    if (isScannerProcessing) {
       qrScanRafId = requestAnimationFrame(tick);
       return;
     }
     const video = document.getElementById("qrVideoEl");
-    if (video && video.readyState >= 2 && now - lastLiveCornerCheckAt >= 220) {
-      lastLiveCornerCheckAt = now;
+    if (video && video.readyState >= 2 && now - lastLiveScanAt >= 150) {
+      lastLiveScanAt = now;
       try {
-        const frameCanvas = sourceToCanvas(video, 640);
-        const det = findAlignmentMarkers(frameCanvas, true);
-        updateLiveCornerOverlay(det);
+        const previewCanvas = sourceToCanvas(video, 720);
+        const det = findAlignmentMarkers(previewCanvas, true);
+        if (!det.ok) {
+          previousCornerLock = null;
+          consecutiveStableLocks = 0;
+          updateLiveCornerOverlay(det);
+        } else if (det.sharpness < MIN_SHARPNESS_SCORE) {
+          consecutiveStableLocks = 0;
+          updateLiveCornerOverlay(det, "4/4 corners found — hold steady (reducing blur)…");
+        } else {
+          if (areCornersStable(previousCornerLock, det.markers, 16)) {
+            consecutiveStableLocks++;
+          } else {
+            consecutiveStableLocks = 1;
+          }
+          previousCornerLock = det.markers;
+          updateLiveCornerOverlay(det, `4/4 corners locked (${consecutiveStableLocks}/2) — auto-snapping…`);
+
+          // Auto-snap once 2 consecutive sharp frames lock onto the 4 corners
+          if (consecutiveStableLocks >= 2) {
+            consecutiveStableLocks = 0;
+            await attemptQrGatedCapture(true);
+            return;
+          }
+        }
       } catch (_) {
         // Ignore transient frame read issues
       }
@@ -1046,7 +1192,11 @@ async function openQrCamera() {
       throw new Error("Camera access is not supported by this browser. Use HTTPS or upload a sheet image.");
     }
     qrStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1600 }, height: { ideal: 1200 } }
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 1920 },
+        height: { ideal: 1440 }
+      }
     });
     const video = document.getElementById("qrVideoEl");
     video.srcObject = qrStream;
@@ -1082,11 +1232,14 @@ function addPreparedSheet(name, prepared) {
   renderAttachedSheets();
 }
 
-async function attemptQrGatedCapture() {
+async function attemptQrGatedCapture(isAutoTriggered = false) {
   if (isScannerProcessing) return;
   const video = document.getElementById("qrVideoEl");
   if (!video || !video.videoWidth || !video.videoHeight) {
-    return showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
+    if (!isAutoTriggered) {
+      showCustomPopup("Camera Loading", "Wait a moment for the camera feed to start.", true);
+    }
+    return;
   }
 
   isScannerProcessing = true;
@@ -1094,14 +1247,22 @@ async function attemptQrGatedCapture() {
   const hint = document.getElementById("qrScanHint");
   if (snapBtn) {
     snapBtn.disabled = true;
-    snapBtn.textContent = "Checking…";
+    snapBtn.textContent = isAutoTriggered ? "Auto-Snapping…" : "Checking…";
     snapBtn.classList.add("opacity-60", "cursor-wait");
   }
-  if (hint) hint.textContent = "Aligning 4 corners and verifying QR / VWE mark (>=40%)…";
+  if (hint) hint.textContent = "Verifying 4 corners + QR / VWE logo (>=40%)…";
 
   try {
-    const prepared = await prepareVweSheet(video, true);
+    const prepared = await prepareVweSheet(video, true, { checkSharpness: isAutoTriggered });
     if (!prepared.ok) {
+      // If auto-snap failed due to transient motion/glare, keep camera open and retry smoothly
+      if (isAutoTriggered) {
+        if (hint) {
+          hint.textContent = prepared.reason || "Adjust angle slightly to reduce glare…";
+          hint.className = "text-[11px] font-bold text-amber-300";
+        }
+        return;
+      }
       closeQrCamera();
       showCustomPopup(GENUINE_SHEET_MSG, prepared.reason || GENUINE_SHEET_MSG, true);
       return;
@@ -1110,15 +1271,16 @@ async function attemptQrGatedCapture() {
     addPreparedSheet(`Paper_Sheet_${attachedSheets.length + 1}.jpg`, prepared);
     closeQrCamera();
   } catch (error) {
-    showCustomPopup("Scan Failed", error.message || "The sheet could not be processed.", true);
+    if (!isAutoTriggered) {
+      showCustomPopup("Scan Failed", error.message || "The sheet could not be processed.", true);
+    }
   } finally {
     isScannerProcessing = false;
     if (snapBtn) {
       snapBtn.disabled = false;
-      snapBtn.textContent = isQrScanUnlocked ? "Snap Sheet" : "Scan & Snap";
+      snapBtn.textContent = isQrScanUnlocked ? "Snap Now" : "Scan & Snap";
       snapBtn.classList.remove("opacity-60", "cursor-wait");
     }
-    if (hint) hint.textContent = "Align all 4 corners on this page, then tap Snap Sheet";
   }
 }
 
